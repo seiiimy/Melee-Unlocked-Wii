@@ -390,3 +390,17 @@ void so_wii_provider_hint(int refused, char* out, int size)
     }
     so_provider_hint(so_client_provider(), so_client_have_account(), out, size);
 }
+
+int so_wii_unranked_provider(void)
+{
+    if (s_settings == NULL || !s_settings->online || so_client_state() == SO_CLIENT_OFF)
+        return -1;
+    return so_client_unranked_provider();
+}
+
+int so_wii_set_unranked(int provider)
+{
+    if (s_settings == NULL || !s_settings->online)
+        return SO_SWITCH_OFF;
+    return so_client_set_unranked(provider);
+}

@@ -118,6 +118,12 @@ void melee_wii_scene(int kind)
     s_scene = kind;
     s_scene_frame = VIGetRetraceCount();
     s_scene_count++;
+#ifdef MELEE_ORIG_CODE
+    {
+        void melee_wii_online_scene(int kind); /* online_switch.c: Online Play's rows, before its screen */
+        melee_wii_online_scene(kind);
+    }
+#endif
     if (melee_wii_scene_hook != NULL) {
         melee_wii_scene_hook(kind);
     }

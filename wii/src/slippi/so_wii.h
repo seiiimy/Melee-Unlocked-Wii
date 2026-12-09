@@ -40,6 +40,10 @@ const SoWiiSettings* so_wii_settings(void);
 int so_wii_provider(void);
 /* so_provider.h's SoSwitchResult: 0 switched, 1 already, < 0 refused */
 int so_wii_switch_provider(int provider);
+/* Unranked's slider (online_switch.c): its service, and setting it (as
+ * so_wii_switch_provider's results) */
+int so_wii_unranked_provider(void);
+int so_wii_set_unranked(int provider);
 /* The Online Play screen's line for the service in use ("YouGame Online
  * Z: Slippi"); after a refused switch, why */
 void so_wii_provider_hint(int refused, char* out, int size);

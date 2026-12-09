@@ -69,6 +69,17 @@
   Squad, Tournament (through the YouGame app link: ranked sets/mpRank, lobbies, Doubles rules); MU Slippi =
   Direct, Unranked, Teams, Party. Wii = Unranked + Direct on both (README "Modes").
 
+## Round 7 (stage 1: Online Play pages as Melee Unlocked)
+- online_switch.c: rows 0-4 unlocked before the main menu scene (boot codes' li r0,0x19 -> 0, pad.c scene hook);
+  labels and heading written into the game's MnMaAll copy (mn_804D6BB8->data; offsets found by rebuilding
+  Slippi's file: Ranked F2640, Unranked F3C40, Direct 6EC0, Teams 16C0, Party 20, heading 67F80) with Melee
+  Unlocked's art (GPLv3, wii/src/online_pages_art.h, wii/tools/online_pages_art.py) + GXInvalidateTexAll.
+- YouGame page: Ranked, YouGame Unranked, Friends (Direct by YouGame code), Doubles, Squad Strike; Slippi page:
+  Ranked, Slippi Unranked, Slippi Direct, Slippi Teams, Slippi Party. Locked rows: notice, A kept from the screen.
+- Unranked slider (left/right): so_client_set_unranked; find_match uses it for Unranked, the page otherwise.
+- Seen in Dolphin: 5 rows, heading "YouGame", Doubles' notice. No page-turn animation (mn_80229894 frees the
+  calling proc). Next: stage 2 Slippi Teams/Party, stage 3 Both Unranked, stage 4 YouGame modes.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

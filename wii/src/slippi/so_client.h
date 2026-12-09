@@ -49,6 +49,11 @@ int so_client_have_account(void);
  * SoSwitchResult): refused during a match, and to Slippi without an
  * account. A search in progress is cancelled. */
 int so_client_switch_provider(int provider);
+/* Unranked's slider (left / right on its row, as Melee Unlocked's): the
+ * service Unranked searches, whatever the page; reset by a page turn. Same
+ * results as so_client_switch_provider. */
+int so_client_unranked_provider(void);
+int so_client_set_unranked(int provider);
 
 /* True when Melee should run Slippi's online codeset (through Slippi's
  * bootloader, served by the EXI device) instead of the console codeset: an

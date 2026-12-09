@@ -71,6 +71,8 @@ static struct {
 static u8 s_provider;
 static char s_yg_build[64];
 static u8 s_have_account;	/* user.json loaded: Slippi's matchmaking can be used */
+static u8 s_page;	/* the Online Play page (Z): SO_PROVIDER_* */
+static s8 s_unranked = -1;	/* Unranked's slider: SO_PROVIDER_*, or -1 the page's */
 
 void so_client_set_provider(int provider, const char *build_path)
 {
@@ -519,6 +521,7 @@ int so_client_init(void)
 	s_have_account = res == 0;
 	if (s_provider)
 		c.config.provider = s_provider;
+	s_page = c.config.provider;
 	if (s_yg_build[0] && !c.config.yg_build_path[0])
 		strlcpy(c.config.yg_build_path, s_yg_build, sizeof(c.config.yg_build_path));
 	if (res < 0 && yougame()) {
@@ -704,6 +707,8 @@ void so_client_find_match(const SoSearch *search)
 		set_error("Slippi Online on the Wii needs a wired (LAN) connection");
 #endif
 	} else if (c.state != SO_CLIENT_OFF) {
+		/* the service: the page's (Z), or for Unranked its slider's */
+		c.config.provider = search->mode == SO_MODE_UNRANKED && s_unranked >= 0 ? (u8)s_unranked : s_page;
 		c.search = *search;
 		c.search_requested = 1;
 		c.cancel_requested = 0;
@@ -793,7 +798,12 @@ void so_client_unlock(void)
 
 int so_client_provider(void)
 {
-	return yougame() ? SO_PROVIDER_YOUGAME : SO_PROVIDER_SLIPPI;
+	return s_page;
+}
+
+int so_client_unranked_provider(void)
+{
+	return s_unranked >= 0 ? s_unranked : s_page;
 }
 
 int so_client_have_account(void)
@@ -801,28 +811,53 @@ int so_client_have_account(void)
 	return s_have_account;
 }
 
+static int in_match(void)
+{
+	return c.state == SO_CLIENT_CONNECTING || c.state == SO_CLIENT_CONNECTED;
+}
+
+/* The lock held: a search of the old service (or its room, after a match)
+ * ends on the network thread; begin_search, if it is resolving, sees
+ * cancel_requested and gives up */
+static void cancel_for_switch(void)
+{
+	if (c.state == SO_CLIENT_SEARCHING || c.state == SO_CLIENT_DISCONNECTED || c.state == SO_CLIENT_ERROR) {
+		c.cancel_requested = 1;
+		c.search_requested = 0;
+		set_state(SO_CLIENT_IDLE);
+	}
+	c.error[0] = '\0';
+}
+
 int so_client_switch_provider(int provider)
 {
 	SoSwitchResult res;
 	so_mutex_lock(&c.lock);
-	res = so_provider_check(c.state == SO_CLIENT_OFF,
-		c.state == SO_CLIENT_CONNECTING || c.state == SO_CLIENT_CONNECTED,
-		s_have_account, so_client_provider(), provider);
+	res = so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account, s_page, provider);
 	if (res == SO_SWITCH_OK) {
-		if (c.state == SO_CLIENT_SEARCHING || c.state == SO_CLIENT_DISCONNECTED ||
-		    c.state == SO_CLIENT_ERROR) {
-			/* the old service's search (or its room, after a match)
-			 * ends on the network thread; begin_search, if it is
-			 * resolving, sees cancel_requested and gives up */
-			c.cancel_requested = 1;
-			c.search_requested = 0;
-			set_state(SO_CLIENT_IDLE);
-		}
-		c.error[0] = '\0';
-		c.config.provider = (u8)provider;
-		so_log("client: matchmaking switched to %s", so_provider_name(provider));
+		cancel_for_switch();
+		s_page = (u8)provider;
+		s_unranked = -1;	/* (as Melee Unlocked: a page turn resets the slider) */
+		c.config.provider = s_page;
+		so_log("client: Online Play page: %s", so_provider_name(provider));
 	} else if (res != SO_SWITCH_SAME) {
 		so_log("client: no switch to %s (%d)", so_provider_name(provider), (int)res);
+	}
+	so_mutex_unlock(&c.lock);
+	so_event_signal(&c.wake);
+	return (int)res;
+}
+
+int so_client_set_unranked(int provider)
+{
+	SoSwitchResult res;
+	so_mutex_lock(&c.lock);
+	res = so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account,
+		so_client_unranked_provider(), provider);
+	if (res == SO_SWITCH_OK) {
+		cancel_for_switch();
+		s_unranked = provider == s_page ? -1 : (s8)provider;
+		so_log("client: Unranked searches %s", so_provider_name(provider));
 	}
 	so_mutex_unlock(&c.lock);
 	so_event_signal(&c.wake);

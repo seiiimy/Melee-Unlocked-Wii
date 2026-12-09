@@ -78,7 +78,7 @@ void lbAudioAx_80024030(int sound); /* 0 back, 1 forward, 2 move */
 #define OSD_W 46
 #define OSD_H 1
 #define OSD_X 34
-#define OSD_Y 436
+#define OSD_Y 458
 #define NOTICE_FRAMES 150 /* a refusal's line, 2.5 s */
 
 static OsdText* s_text;

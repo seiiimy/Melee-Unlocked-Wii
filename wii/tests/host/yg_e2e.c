@@ -67,13 +67,17 @@ int main(int argc, char **argv)
 			const SoMatchResult *r = so_yg_result();
 			const SoMmPlayer *o = &r->players[1 - r->local_player_index];
 			char ip[16];
-			u32 i, got = 0, rtt_sum = 0, rtt_max = 0, t0;
+			u32 i, got = 0, rtt_sum = 0, rtt_max = 0, t0, pings;
 			so_format_ipv4(o->addr, ip, sizeof(ip));
 			printf("[%u] MATCHED match=%s me=port%d host=%d opponent=%s at %s:%u\n", port, r->match_id,
 				r->local_player_index + 1, r->is_host, o->display_name, ip, (unsigned)o->udp_port);
 			/* the path the netplay will use: ping/pong both ways */
 			t0 = so_time_ms();
-			for (i = 0; i < 20 && so_time_ms() - t0 < 5000;) {
+			{
+				const char *e = getenv("YG_PINGS");
+				pings = e ? (u32)atoi(e) : 20;
+			}
+			for (i = 0; i < pings && so_time_ms() - t0 < 60000;) {
 				u8 b[64];
 				u32 a, sent = so_time_ms(), now;
 				u16 p;
@@ -98,7 +102,7 @@ int main(int argc, char **argv)
 				}
 				i++;
 			}
-			printf("[%u] path: %u/20 pongs, rtt avg %u ms max %u ms\n", port, got, got ? rtt_sum / got : 0, rtt_max);
+			printf("[%u] path: %u/%u pongs, rtt avg %u ms max %u ms\n", port, got, pings, got ? rtt_sum / got : 0, rtt_max);
 			so_sleep_us(1500000);	/* answer the other side's last pings, report sent */
 			{
 				u8 b[64];

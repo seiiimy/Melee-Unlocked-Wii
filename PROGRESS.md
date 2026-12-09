@@ -33,6 +33,12 @@
   (10.255.0.<port>:7777) + inject. Cross-checked with MU's entries_for()/frames(); e2e with probes blocked.
 - SO_WS_MESSAGE_MAX 8→16 KiB (MU relay frames up to 12 KiB); +16 KiB heap for Slippi's mm socket too.
 
+## Round 3 (stability)
+- Room socket reconnect (15 s, as MU): same ticket, or a fresh one by room code after 4 min (never a new
+  search). e2e: relayed match, room cut at 12 s → "back in the room", relay resumes (~0.5 s spike).
+- Launcher sub-line tells whether YouGame is signed in (slippi/yougame.json).
+- Notification list for YouGame / MU creator saved to memory (user asked to be reminded later).
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

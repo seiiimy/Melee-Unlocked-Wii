@@ -16,6 +16,12 @@ sys.argv = [sys.argv[0]] + sys.argv[2:]
 sys.path.insert(0, mu + '/tools/yougame_fake')
 import fake_site  # noqa: E402
 
+DROP_AFTER = None   # --drop-room-after S: each room socket's first connection is cut after S seconds
+if '--drop-room-after' in sys.argv:
+    i = sys.argv.index('--drop-room-after')
+    DROP_AFTER = float(sys.argv[i + 1])
+    del sys.argv[i:i + 2]
+dropped = set()
 KNOWN = set()
 if '--known' in sys.argv:
     i = sys.argv.index('--known')
@@ -86,5 +92,25 @@ def route(self, method, path, query, headers, body):
     return orig_route(self, method, path, query, headers, body)
 
 
+orig_ws = fake_site.Handler.websocket
+
+
+def websocket(self, sock, path, query, headers):
+    key = (path, query.get('ticket', ''))
+    if DROP_AFTER is not None and path.startswith('/room/') and key not in dropped:
+        dropped.add(key)
+        import socket as so, threading
+
+        def cut():
+            fake_site.STATE.log(route='fixture-drop', path=path)
+            try:
+                sock.shutdown(so.SHUT_RDWR)
+            except OSError:
+                pass
+        threading.Timer(DROP_AFTER, cut).start()
+    return orig_ws(self, sock, path, query, headers)
+
+
 fake_site.Handler.route = route
+fake_site.Handler.websocket = websocket
 fake_site.main()

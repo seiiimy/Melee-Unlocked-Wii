@@ -282,7 +282,14 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     } else {
         snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Needs your Slippi account");
     }
-    snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Unranked and Direct with Melee Unlocked players (beta)");
+    {
+        /* signed in once: slippi/so_ygws.c keeps it in <slippi>/yougame.json */
+        char yg[160];
+        snprintf(yg, sizeof(yg), "%s/yougame.json", LAUNCHER_SLIPPI);
+        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "%s",
+                 access(yg, F_OK) == 0 ? "Unranked and Direct with Melee Unlocked players (beta)"
+                                       : "Melee Unlocked players (beta): sign in with a code on your first search");
+    }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
     snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION);

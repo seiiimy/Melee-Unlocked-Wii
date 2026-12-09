@@ -47,3 +47,16 @@ YG_BLOCK_PUNCH=1 YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/
 wait $C1 || true
 grep -h "MATCHED\|ERROR\|path:" $B/c1.out $B/c2.out
 grep -q "10.255.0" $B/c1.out && grep -q "10.255.0" $B/c2.out && echo "yg e2e relay: ok"
+
+# a relayed match whose room socket is cut once: it reopens, the relay goes on
+kill $FX; rm -f $B/pf
+python3 $T/yg_fixture.py $MU --portfile $B/pf --log $B/site.log --drop-room-after 12 --known $SHA &
+FX=$!
+while [ ! -s $B/pf ]; do sleep 0.2; done
+P=$(cat $B/pf)
+YG_PINGS=300 YG_BLOCK_PUNCH=1 YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA > $B/c1.out 2>&1 &
+C1=$!
+YG_PINGS=300 YG_BLOCK_PUNCH=1 YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/c2.out 2>&1 || true
+wait $C1 || true
+grep -h "back in the room\|path:" $B/c1.out $B/c2.out
+[ "$(grep -c 'back in the room' $B/c1.out $B/c2.out | grep -c ':1')" = 2 ] && echo "yg e2e reconnect: ok"

@@ -62,6 +62,7 @@ static volatile int s_my_port;	/* 1-based, for the relay */
 static char s_client_id[96], s_refresh[768], s_access[2048], s_name[48], s_build[96];
 static u32 s_access_until;
 static char s_ticket_url[96], s_ticket[1536], s_room[32];
+static u32 s_ticket_at;	/* a ticket lives 5 minutes at the rooms edge */
 
 static int stopped(u32 id)
 {
@@ -539,8 +540,10 @@ static int get_ticket(u32 id)
 			so_json_get_string(&doc, "url", s_ticket_url, sizeof(s_ticket_url), "");
 			so_json_get_string(&doc, "ticket", s_ticket, sizeof(s_ticket), "");
 			so_json_get_string(&doc, "room", s_room, sizeof(s_room), "");
-			if (s_ticket_url[0] && s_ticket[0])
+			if (s_ticket_url[0] && s_ticket[0]) {
+				s_ticket_at = so_time_ms();
 				return 0;
+			}
 		}
 		if (status == 401 && attempt == 0) {
 			if (sign_in(id, 1) < 0)
@@ -645,8 +648,10 @@ static int queue(u32 id)
 			} else if (strcmp(t, "matched") == 0 || strcmp(t, "go") == 0) {
 				so_json_get_string(&doc, "room", s_room, sizeof(s_room), "");
 				so_json_get_string(&doc, "ticket", ticket2, sizeof(ticket2), "");
-				if (ticket2[0])
+				if (ticket2[0]) {
 					strlcpy(s_ticket, ticket2, sizeof(s_ticket));
+					s_ticket_at = so_time_ms();
+				}
 				ws_end();
 				if (!s_room[0]) {
 					fail(id, "YouGame didn't name a match room");
@@ -763,6 +768,49 @@ static void publish_peer(u32 id, const SoYgwsPeer *p)
 	so_mutex_unlock(&s_lock);
 }
 
+/* The room socket dropped: open it again for up to 15 s, as Melee Unlocked
+ * does (yougame_link.cpp), with a fresh ticket once this one is 4 minutes
+ * old (renewals at most every 1.5 s). Returns 1 when it is open again. */
+static int reopen_room(u32 id, char *path, int path_size)
+{
+	char code[sizeof(s_room)], enc[1600];
+	u32 until = so_time_ms() + 15000, renewed = 0;
+	strlcpy(code, s_room, sizeof(code));
+	so_log("yg: the room socket dropped; reconnecting");
+	while (!stopped(id) && (s32)(so_time_ms() - until) < 0) {
+		nap(id, 250);
+		if (so_time_ms() - s_ticket_at > 240000 && (!renewed || so_time_ms() - renewed >= 1500)) {
+			char url_was[sizeof(s_ticket_url)], room_was[sizeof(s_p.room)], direct_was[sizeof(s_p.direct)];
+			SoYgwsState was = s_state;
+			renewed = so_time_ms();
+			strlcpy(url_was, s_ticket_url, sizeof(url_was));
+			/* a ticket for this room by its code, never a new search */
+			strlcpy(room_was, s_p.room, sizeof(room_was));
+			strlcpy(direct_was, s_p.direct, sizeof(direct_was));
+			strlcpy(s_p.room, code, sizeof(s_p.room));
+			s_p.direct[0] = '\0';
+			if (get_ticket(id) < 0) {
+				/* (get_ticket failed the session: undo, keep trying) */
+				so_mutex_lock(&s_lock);
+				if (s_session == id)
+					s_state = was;
+				so_mutex_unlock(&s_lock);
+				strlcpy(s_ticket_url, url_was, sizeof(s_ticket_url));
+			}
+			strlcpy(s_p.room, room_was, sizeof(s_p.room));
+			strlcpy(s_p.direct, direct_was, sizeof(s_p.direct));
+			strlcpy(s_room, code, sizeof(s_room));
+		}
+		so_yg_form_escape(s_ticket, enc, sizeof(enc));
+		so_snprintf(path, path_size, "/room/%s?ticket=%s", code, enc);
+		if (ws_connect(id, s_ticket_url, path) == 0) {
+			so_log("yg: back in the room");
+			return 1;
+		}
+	}
+	return 0;
+}
+
 /* The room: seats, our candidate to the other seat each second, theirs in;
  * then the room stays open (pings, the link report) for the match. */
 static void room(u32 id)
@@ -829,10 +877,20 @@ static void room(u32 id)
 			}
 		} else if (res == SO_WS_CLOSED) {
 			so_tls_close(s_wstls);
+			if (reopen_room(id, path, sizeof(path))) {
+				/* Rooms keeps the seat: rosters come again; candidates are
+				 * sent again until theirs is here */
+				nseats = 0;
+				full_at = 0;
+				ping_at = so_time_ms();
+				continue;
+			}
+			if (s_relay_state == 1)
+				so_socket_set_relay(NULL);
 			if (!have_peer)
 				fail(id, "Lost the connection to the YouGame room");
 			else
-				so_log("yg: the room closed during the match");
+				so_log("yg: the room closed during the match and did not reopen");
 			return;
 		}
 		/* who sits where */

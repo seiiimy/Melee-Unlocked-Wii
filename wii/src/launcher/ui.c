@@ -238,7 +238,7 @@ static int pointed_row(int top, int pitch, int h, int count, int x_from, int x_t
 
 /* ---- the main screen ----------------------------------------------------- */
 
-enum { ITEM_MELEE, ITEM_ONLINE, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
+enum { ITEM_MELEE, ITEM_ONLINE, ITEM_YOUGAME, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
 
 /* The modded images found (20XX), the one picked, and the main screen's
  * items (the mod's only when there is one) */
@@ -262,7 +262,7 @@ static int item_pitch(void)
 static void draw_main(int focus_index, const SlippiStatus* st)
 {
     static const char* const titles[ITEM_COUNT] = {
-        "Melee", "Slippi Online", "20XX", "Settings", "Game info", "Check for updates",
+        "Melee", "Slippi Online", "YouGame Online", "20XX", "Settings", "Game info", "Check for updates",
         "Exit to the Homebrew Channel",
     };
     char sub[ITEM_COUNT][120];
@@ -282,6 +282,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     } else {
         snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Needs your Slippi account");
     }
+    snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Unranked and Direct with Melee Unlocked players (beta)");
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
     snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION);
@@ -294,7 +295,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         const char* title = i == ITEM_MOD && !s_mods[s_mod_pick].is_20xx ? "Modded Melee" : titles[i];
         int focused = n == focus_index;
         unsigned int title_color = focused            ? DARK
-                                   : i == ITEM_ONLINE ? GREEN
+                                   : i == ITEM_ONLINE || i == ITEM_YOUGAME ? GREEN
                                    : i == ITEM_MOD    ? GOLD
                                                       : WHITE;
         unsigned int sub_color = focused ? 0x3A3018 : GREY;
@@ -506,8 +507,9 @@ static void mod_progress(const char* name, int done, int total)
     draw_progress("Checking your 20XX image", what, done, total);
 }
 
-/* What Slippi Online needs before it starts; 0 when it can */
-static int online_ready(void)
+/* What online play needs before it starts; 0 when it can. YouGame signs
+ * in by itself (a code on the TV): no Slippi account. */
+static int online_ready_for(int provider)
 {
     SlippiStatus st;
     char error[256];
@@ -517,7 +519,7 @@ static int online_ready(void)
                 RED);
         return -1;
     }
-    if (launcher_slippi_folder() < 0) {
+    if (provider == 0 && launcher_slippi_folder() < 0) {
         snprintf(error, sizeof(error),
                  "Log in with Slippi Launcher on a PC, then copy its user.json to /apps/melee/slippi "
                  "on the %s. Keep it private.", melee_wii_drive_name());
@@ -889,6 +891,8 @@ static int item_shown(int i, const SlippiStatus* st)
     switch (i) {
     case ITEM_ONLINE:
         return s_disc_state == 0 && st->have_account && st->have_codeset && !st->missing_shipped;
+    case ITEM_YOUGAME:
+        return s_disc_state == 0 && st->have_codeset && !st->missing_shipped;
     case ITEM_MOD:
         return s_mod_count > 0; /* a mod (20XX) image */
     default:
@@ -911,7 +915,9 @@ int launcher_ui(LauncherSettings* s)
     }
     /* the item the cursor starts on (the last choice); the visible item list is
      * rebuilt from the prerequisites every frame in the loop below */
-    int focus_item = s->mode == LAUNCH_ONLINE ? ITEM_ONLINE : s->mode == LAUNCH_MOD ? ITEM_MOD : ITEM_MELEE;
+    int focus_item = s->mode == LAUNCH_ONLINE ? (s->provider ? ITEM_YOUGAME : ITEM_ONLINE)
+                     : s->mode == LAUNCH_MOD  ? ITEM_MOD
+                                              : ITEM_MELEE;
     s_item_count = 0;
     int skip = s->skip && s_disc_state == 0 && !b_held();
     if (skip && s->mode == LAUNCH_MOD) {
@@ -927,7 +933,7 @@ int launcher_ui(LauncherSettings* s)
         /* straight to Slippi Online when it has all it needs; when its menus
          * are still to be made (or something is missing), on screen */
         slippi_status(&st);
-        if (launcher_slippi_folder() == 0 && st.have_codeset && !st.missing_shipped &&
+        if ((s->provider || launcher_slippi_folder() == 0) && st.have_codeset && !st.missing_shipped &&
             !st.need_prepare /* (wired-only, until 2026-11-10: && so_link_detect() == SO_LINK_WIRED) */) {
             return -1;
         }
@@ -935,8 +941,8 @@ int launcher_ui(LauncherSettings* s)
     s_link = so_link_detect();
     gfx_init();
     input_init();
-    if (skip && online_ready() == 0) {
-        draw_progress("Starting Slippi Online", " ", 0, 0);
+    if (skip && online_ready_for(s->provider) == 0) {
+        draw_progress(s->provider ? "Starting YouGame Online" : "Starting Slippi Online", " ", 0, 0);
         gfx_shutdown();
         input_hand_over();
         return -1;
@@ -995,9 +1001,10 @@ int launcher_ui(LauncherSettings* s)
                 s->mode = LAUNCH_MELEE;
                 break;
             }
-            if (item == ITEM_ONLINE) {
-                if (online_ready() == 0) {
+            if (item == ITEM_ONLINE || item == ITEM_YOUGAME) {
+                if (online_ready_for(item == ITEM_YOUGAME) == 0) {
                     s->mode = LAUNCH_ONLINE;
+                    s->provider = item == ITEM_YOUGAME;
                     break;
                 }
                 slippi_status(&st);
@@ -1035,7 +1042,7 @@ int launcher_ui(LauncherSettings* s)
         draw_main(focus, &st);
         present();
     }
-    draw_progress(s->mode == LAUNCH_ONLINE ? "Starting Slippi Online"
+    draw_progress(s->mode == LAUNCH_ONLINE ? (s->provider ? "Starting YouGame Online" : "Starting Slippi Online")
                   : s->mode == LAUNCH_MOD ? "Starting 20XX" : "Starting Melee", " ", 0, 0);
     /* a Check for updates still running done first: it brings the network
      * up, which the online client does too */

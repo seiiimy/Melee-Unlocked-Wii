@@ -177,6 +177,26 @@ select screen instead, below the connection (LAN or WiFi): 1 to 9 frames with it
 starting at 2 and kept from then on. More settings, by hand, in
 `/apps/melee/slippi/config.ini`: [docs/netplay.md](docs/netplay.md#configini).
 
+## YouGame Online (beta)
+
+**YouGame Online** in the launcher plays Unranked and Direct against Melee Unlocked players on
+PC (and other Wiis) through YouGame's matchmaking, beside Slippi Online, which is unchanged. The
+match itself is Slippi's netplay with rollback and the automatic input delay, over the Wii's own
+UDP (LAN adapter or Wi-Fi): no PC in between.
+
+- **Sign-in:** the first search shows a code on the character select screen ("YouGame: go to ...
+  and enter ..."). Approve it on a phone or PC, then search again. The sign-in is kept in
+  `/apps/melee/slippi/yougame.json`: keep it private. No Slippi account is needed.
+- **How it connects** (as Melee Unlocked does for a copy without YouGame's links helper): STUN,
+  the YouGame ticket and queue, the match's room, then both sides punch through with probes to
+  each other's LAN and internet addresses. Room key `mu-any-p2` (Melee Unlocked's vanilla key).
+- **Not yet:** Ranked, Teams, the room relay for two strict NATs, and federated matchmaking.
+- **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
+  `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
+  whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`).
+- YouGame must list this build (its `boot.dol` SHA-256) for the game: until it does, a search
+  says "YouGame doesn't recognise this copy".
+
 ## 20XX
 
 Make your 20XX image with [20XX Hack Pack](https://github.com/DRGN-DRC/20XX-HACK-PACK)'s own

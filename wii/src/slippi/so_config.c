@@ -12,6 +12,10 @@ void so_config_defaults(SoConfig *config)
 	memset(config, 0, sizeof(*config));
 	strlcpy(config->user_path, SO_USER_PATH, sizeof(config->user_path));
 	strlcpy(config->mm_host, SO_MM_HOST_DEFAULT, sizeof(config->mm_host));
+	strlcpy(config->yg_site, "https://yougame.co", sizeof(config->yg_site));
+	strlcpy(config->yg_slug, "melee-unlocked", sizeof(config->yg_slug));
+	strlcpy(config->yg_version, "melee-wii", sizeof(config->yg_version));
+
 	config->mm_port = SO_MM_PORT_DEFAULT;
 	strlcpy(config->mm_path, SO_MM_PATH_DEFAULT, sizeof(config->mm_path));
 	config->mm_tls = 1;
@@ -97,6 +101,23 @@ static int apply(SoConfig *c, const char *key, const char *value)
 		return copy_value(c->user_path, sizeof(c->user_path), value);
 	if (!strcmp(key, "mm_host"))
 		return copy_value(c->mm_host, sizeof(c->mm_host), value);
+	if (!strcmp(key, "online_provider")) {
+		if (!strcmp(value, "yougame"))
+			c->provider = 1;
+		else if (!strcmp(value, "slippi"))
+			c->provider = 0;
+		else
+			return -1;
+		return 0;
+	}
+	if (!strcmp(key, "yougame_site"))
+		return copy_value(c->yg_site, sizeof(c->yg_site), value);
+	if (!strcmp(key, "yougame_slug"))
+		return copy_value(c->yg_slug, sizeof(c->yg_slug), value);
+	if (!strcmp(key, "yougame_build"))
+		return copy_value(c->yg_build_path, sizeof(c->yg_build_path), value);
+	if (!strcmp(key, "yougame_build_sha"))
+		return copy_value(c->yg_build_sha, sizeof(c->yg_build_sha), value);
 	if (!strcmp(key, "mm_path"))
 		return copy_value(c->mm_path, sizeof(c->mm_path), value);
 	if (!strcmp(key, "app_version"))

@@ -208,6 +208,7 @@ void melee_wii_launch(void)
 
     memset(&so, 0, sizeof(so));
     so.online = s.mode == LAUNCH_ONLINE;
+    so.provider = so.online ? s.provider : 0;
     snprintf(so.root, sizeof(so.root), "%s", LAUNCHER_SLIPPI);
     so.controller_fix = s.controller_fix;
     so.lag = s.lag_reduction;
@@ -244,11 +245,11 @@ void melee_wii_launch(void)
     if (CONF_GetNickName((u8*) so.nickname) <= 0 || so.nickname[0] == '\0') {
         snprintf(so.nickname, sizeof(so.nickname), "Wii");
     }
-    if (so.online && launcher_slippi_folder() < 0) {
+    if (so.online && so.provider == 0 && launcher_slippi_folder() < 0) {
         melee_wii_fatal("Slippi Online needs your Slippi account: copy user.json from\n"
                         "Slippi Launcher into %s.", LAUNCHER_SLIPPI);
     }
-    WL_LOG_I("launcher", "starting %s", so.online ? "Slippi Online" : "Melee");
+    WL_LOG_I("launcher", "starting %s", !so.online ? "Melee" : so.provider ? "YouGame Online" : "Slippi Online");
     /* (the screen was skipped: before Slippi Online's start, as the screen
      * does it. Its reading takes a few MB of MEM2 for a moment; taken after
      * Slippi's own they left a hole below what stays, and with console

@@ -17,6 +17,7 @@
 #include "so_selftest.h"
 #include "so_socket.h"
 #include "so_util.h"
+#include "so_yg.h"
 #include "string.h"
 #include "enet/enet.h"
 
@@ -64,6 +65,21 @@ static struct {
 	u8 pads_held;	/* pad pacing: pads queued in netplay, not sent yet */
 	u64 pads_held_us;	/* since when */
 } c;
+
+/* Set by the launcher's "YouGame Online" (so_wii.c) before so_client_init */
+static u8 s_provider;
+static char s_yg_build[64];
+
+void so_client_set_provider(int provider, const char *build_path)
+{
+	s_provider = (u8)provider;
+	strlcpy(s_yg_build, build_path ? build_path : "", sizeof(s_yg_build));
+}
+
+static int yougame(void)
+{
+	return c.config.provider == SO_PROVIDER_YOUGAME;
+}
 
 static const char *const state_names[] = {
 	"off", "idle", "searching", "connecting", "connected", "disconnected", "error",
@@ -184,6 +200,7 @@ static void stop_all(void)
 {
 	so_np_stop();
 	so_mm_stop();
+	so_yg_stop();
 }
 
 #define PORT_ATTEMPTS 15	/* as SlippiMatchmaking */
@@ -278,7 +295,7 @@ static void begin_search(void)
 	SO_STEP("mm resolve");
 	so_mutex_unlock(&c.lock);
 	res = wait_for_address();
-	if (res == 0)
+	if (res == 0 && !yougame())	/* (YouGame's servers: so_ygws.c resolves them) */
 		res = resolve_with_retries(host, &servers.mm_addr);
 	/* a STUN server that does not resolve is left out */
 	for (i = 0; res == 0 && i < SO_STUN_SERVERS && !c.cancel_requested && !c.search_requested; i++) {
@@ -302,7 +319,7 @@ static void begin_search(void)
 	}
 	if (res < 0) {
 		so_log("client: could not resolve %s (%d)", host, res);
-		set_error("Could not reach the Slippi server");
+		set_error(yougame() ? "Could not reach the STUN servers" : "Could not reach the Slippi server");
 		return;
 	}
 	SO_TRACE(SO_THREAD_NET);
@@ -312,8 +329,9 @@ static void begin_search(void)
 		return;
 	}
 	SO_TRACE(SO_THREAD_NET);
-	if (so_mm_start(&c.config, &c.user, &c.search, &servers, c.port) < 0) {
-		set_error(so_mm_error());
+	if (yougame() ? so_yg_start(&c.config, &c.search, &servers, c.port) < 0
+		      : so_mm_start(&c.config, &c.user, &c.search, &servers, c.port) < 0) {
+		set_error(yougame() ? so_yg_error() : so_mm_error());
 		return;
 	}
 	set_state(SO_CLIENT_SEARCHING);
@@ -324,6 +342,20 @@ static void step(void)
 {
 	switch (c.state) {
 	case SO_CLIENT_SEARCHING:
+		if (yougame()) {
+			/* YouGame: the same result; its room stays open for the match */
+			so_yg_poll();
+			if (so_yg_state() == SO_MM_ERROR) {
+				set_error(so_yg_error());
+			} else if (so_yg_state() == SO_MM_MATCHED) {
+				c.match = *so_yg_result();
+				if (so_np_start(&c.match, c.port, &c.config) < 0)
+					set_error("Failed to start netplay");
+				else
+					set_state(SO_CLIENT_CONNECTING);
+			}
+			break;
+		}
 		so_mm_poll();
 		if (so_mm_state() == SO_MM_ERROR) {
 			set_error(so_mm_error());
@@ -482,12 +514,23 @@ int so_client_init(void)
 	c.init_ms = so_time_ms();
 	SO_PHASE("init config");
 	res = so_config_load(&c.config, &c.user);
+	if (s_provider)
+		c.config.provider = s_provider;
+	if (s_yg_build[0] && !c.config.yg_build_path[0])
+		strlcpy(c.config.yg_build_path, s_yg_build, sizeof(c.config.yg_build_path));
+	if (res < 0 && yougame()) {
+		/* YouGame signs in itself (so_ygws.c): no Slippi account needed */
+		so_log("client: no Slippi account; YouGame Online");
+		res = 0;
+	}
 	load_delay();
 	apply_link();
 	load_rumble();
 	so_step_pause_us = (u32)c.config.diag_step_pause_ms * 1000;
 	so_diag_start(&c.config);
-	if (so_config_is_real_mm(&c.config))
+	if (yougame())
+		so_log("client: matchmaking YouGame (%s, %s), Slippi netplay", c.config.yg_site, c.config.yg_slug);
+	else if (so_config_is_real_mm(&c.config))
 		so_log("client: matchmaking %s%s, app version %s, delay %s%u", c.config.mm_host,
 			c.config.mm_path, c.config.app_version,
 			c.config.delay_override ? "manual, " : "by the opponent's ping, from ", (unsigned)c.config.delay);

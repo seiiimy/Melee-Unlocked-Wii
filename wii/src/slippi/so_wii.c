@@ -261,6 +261,17 @@ int so_wii_start(const SoWiiSettings* settings)
     }
     if (settings->online) {
         int res;
+        {
+            /* YouGame names this copy by its program: <root>/../boot.dol */
+            char dol[96];
+            const char* cut = strrchr(settings->root, '/');
+            int n = cut ? (int)(cut - settings->root) : 0;
+            if (n > (int)sizeof(dol) - 10)
+                n = 0;
+            memcpy(dol, settings->root, (size_t)n);
+            strlcpy(dol + n, "/boot.dol", sizeof(dol) - (size_t)n);
+            so_client_set_provider(settings->provider, dol);
+        }
         res = so_client_init();
         if (res < 0) {
             so_log("wii: the online client did not start (%d)", res);

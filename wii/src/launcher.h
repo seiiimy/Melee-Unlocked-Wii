@@ -40,6 +40,7 @@ typedef struct LauncherSettings {
     int xx_menu; /* 20XX's menu in Slippi Online, from a 20XX image (mod_values.c) */
     int diagnostics; /* a record of each online game's timing in logs/diag (slippi/so_gamelog.c) */
     char mod_path[160]; /* LAUNCH_MOD: the modded image (20XX), launcher/mods.c */
+    int provider; /* LAUNCH_ONLINE's matchmaking: 0 Slippi, 1 YouGame (slippi/so_yg.h) */
 } LauncherSettings;
 
 void launcher_mod_start(const LauncherSettings* s, void (*progress)(const char* name, int done, int total));

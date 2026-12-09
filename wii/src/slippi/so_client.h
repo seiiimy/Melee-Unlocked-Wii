@@ -35,6 +35,9 @@ typedef enum {
 
 /* Once, after the kernel's network is up. Returns 0 when online play is
  * available (user.json loaded). */
+/* Before so_client_init: the matchmaking provider (so_yg.h's
+ * SO_PROVIDER_*) and, for YouGame, this program's path (its build). */
+void so_client_set_provider(int provider, const char *build_path);
 int so_client_init(void);
 
 /* True when Melee should run Slippi's online codeset (through Slippi's

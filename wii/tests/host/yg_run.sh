@@ -1,0 +1,40 @@
+#!/bin/sh
+# YouGame provider tests: messages (native and big-endian), Melee Unlocked's own
+# parsers on the Wii's bytes (MU=<melee-unlocked checkout>), and two Wii clients
+# (big-endian, under qemu-ppc) matched through yg_fixture.py.
+# usage: MU=../melee-unlocked sh wii/tests/host/yg_run.sh   (from the repository's root)
+set -e
+MU=${MU:?set MU to a melee-unlocked checkout}
+B=${B:-build/yg}; S=wii/src/slippi; T=wii/tests/host; Q="qemu-ppc -L /usr/powerpc-linux-gnu"
+mkdir -p $B/bssl-ppc
+for cc in gcc powerpc-linux-gnu-gcc; do
+	$cc -std=gnu99 -O2 -Wall -I$T -I$S -o $B/yg_msg_test.$cc $T/yg_msg_test.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c
+done
+$B/yg_msg_test.gcc
+$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/probe.bin $B/wii_cand.json
+g++ -std=c++17 -I$MU/port/runtime/hle -I$MU/port/runtime -I$MU/port/third_party $T/yg_mu_check.cpp -o $B/yg_mu_check
+$B/yg_mu_check $B/wii_cand.json $B/probe.bin $B/mu_cand.json
+$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/p2.bin $B/c2.json $B/mu_cand.json
+
+for f in $(find libs/bearssl/src -name '*.c'); do
+	o=$B/bssl-ppc/$(echo $f | tr / _).o
+	[ -f $o ] || powerpc-linux-gnu-gcc -O2 -c -Ilibs/bearssl/inc -Ilibs/bearssl/src $f -o $o
+done
+powerpc-linux-gnu-gcc -std=gnu99 -O1 -I$T -I$S -Ilibs/bearssl/inc -Dso_read_file=so_read_file_unused \
+	-c $T/so_platform_host.c -o $B/plat-ppc.o
+powerpc-linux-gnu-gcc -std=gnu99 -O1 -Wall -I$T -I$S -Ilibs/bearssl/inc -o $B/yg_e2e $T/yg_e2e.c $T/yg_host_shim.c \
+	$T/so_tcp_posix.c $B/plat-ppc.o $S/so_yg.c $S/so_ygws.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c $S/so_config.c \
+	$S/so_entropy.c $S/so_mm_msg.c $S/so_tls.c $S/so_tls_ta.c $S/so_ws.c $B/bssl-ppc/*.o -lpthread
+
+SHA=$(printf 'melee-wii test build' | sha256sum | cut -d' ' -f1)
+rm -rf $B/r1 $B/r2 $B/pf; mkdir -p $B/r1/slippi $B/r2/slippi
+python3 $T/yg_fixture.py $MU --portfile $B/pf --log $B/site.log --known $SHA &
+FX=$!
+trap 'kill $FX' EXIT
+while [ ! -s $B/pf ]; do sleep 0.2; done
+P=$(cat $B/pf)
+YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA > $B/c1.out 2>&1 &
+YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/c2.out 2>&1
+wait %2 2>/dev/null || true
+grep -h "MATCHED\|ERROR\|path:" $B/c1.out $B/c2.out
+grep -q MATCHED $B/c1.out && grep -q MATCHED $B/c2.out && echo "yg e2e: ok"

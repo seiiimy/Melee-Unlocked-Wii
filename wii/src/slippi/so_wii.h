@@ -26,6 +26,7 @@ typedef struct SoWiiSettings {
     int console;        /* Slippi Launcher's console mirroring */
     int diagnostics;    /* a record of each online game's timing (so_gamelog.c) */
     char nickname[32];  /* how Slippi Launcher lists the Wii */
+    int provider;       /* online matchmaking: 0 Slippi, 1 YouGame (so_yg.h) */
 } SoWiiSettings;
 
 /* Starts what the settings ask for; 0, or < 0 when the online client or

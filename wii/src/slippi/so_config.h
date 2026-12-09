@@ -125,6 +125,15 @@ typedef struct {
 	u16 test_stage;	/* tests: the stage this side picks (its id; 0: as the game picks) */
 	u16 test_slow_save_us;	/* tests: each savestate takes this much longer (a console's times in Dolphin) */
 	u16 test_slow_load_us;	/* tests: each load takes this much longer */
+	/* Matchmaking provider (so_yg.h): Slippi's (0) or YouGame's (1); the
+	 * launcher's "YouGame Online" sets 1 (so_client_set_provider), or
+	 * online_provider=yougame. Netplay is Slippi's either way. */
+	u8 provider;
+	char yg_site[64];	/* yougame_site= (a test site: http://host:port) */
+	char yg_slug[48];	/* yougame_slug= */
+	char yg_version[32];	/* this copy's version, sent as copy_version */
+	char yg_build_path[64];	/* the program, whose SHA-256 names this build */
+	char yg_build_sha[65];	/* yougame_build_sha= (tests: instead of hashing) */
 } SoConfig;
 
 #define SO_AUTO 0xFF

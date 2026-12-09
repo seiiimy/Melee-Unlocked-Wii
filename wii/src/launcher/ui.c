@@ -256,7 +256,8 @@ static int items_compact(void)
 
 static int item_pitch(void)
 {
-    return items_compact() ? 38 : s_item_count > 5 ? 44 : 52;
+    /* eight (a mod image and YouGame Online): 33, the last row ending at 376, above the status lines (384) */
+    return s_item_count > 7 ? 33 : items_compact() ? 38 : s_item_count > 5 ? 44 : 52;
 }
 
 static void draw_main(int focus_index, const SlippiStatus* st)

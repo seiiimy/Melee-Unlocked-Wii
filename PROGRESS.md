@@ -39,6 +39,14 @@
 - Launcher sub-line tells whether YouGame is signed in (slippi/yougame.json).
 - Notification list for YouGame / MU creator saved to memory (user asked to be reminded later).
 
+## Round 4 (for the PC session)
+- Direct e2e (both name each other's code) passes; suite = msg x86/BE, MU cross-checks, unranked, direct,
+  relay, reconnect (`wii/tests/host/yg_run.sh`).
+- Metrics: existing Diagnostics (logs/diag/*.bin) + desync check (so_exi "desync:") reused;
+  `wii/tools/yg_report.py` prints FPS, ping med/p95, jitter, packet gaps, waits, rollbacks, transport, desyncs.
+- Launcher: 8 rows overlapped the status lines (y 384) → pitch 33 for 8 rows.
+- `YOUGAME_PC.md`: build/test/measure steps in Spanish for the user.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

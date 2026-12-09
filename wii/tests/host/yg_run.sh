@@ -40,6 +40,15 @@ wait $C1 || true
 grep -h "MATCHED\|ERROR\|path:" $B/c1.out $B/c2.out
 grep -q MATCHED $B/c1.out && grep -q MATCHED $B/c2.out && echo "yg e2e: ok"
 
+# Direct: each names the other's YouGame code (the fixture's WII#n, by sign-in order)
+O1=$(grep -o "opponent=wii[0-9]*" $B/c1.out | grep -o "[0-9]*$")
+O2=$(grep -o "opponent=wii[0-9]*" $B/c2.out | grep -o "[0-9]*$")
+YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA direct "WII#$O1" > $B/c1.out 2>&1 &
+C1=$!
+YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA direct "WII#$O2" > $B/c2.out 2>&1 || true
+wait $C1 || true
+grep -q MATCHED $B/c1.out && grep -q MATCHED $B/c2.out && echo "yg e2e direct: ok"
+
 # the same with every probe lost (two strict NATs): the room relay
 YG_BLOCK_PUNCH=1 YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA > $B/c1.out 2>&1 &
 C1=$!

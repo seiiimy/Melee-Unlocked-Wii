@@ -155,6 +155,12 @@ int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, 
 		so_jw_key(&w, "room");
 		so_jw_string(&w, room);
 	}
+	if (!(room && room[0]) && !(direct && direct[0])) {
+		/* Unranked keeps its two players together, as Melee Unlocked asks
+		 * (afterMatch "stay", host.cpp's after_match) */
+		so_jw_key(&w, "after_match");
+		so_jw_string(&w, "stay");
+	}
 	if (version && version[0]) {
 		so_jw_key(&w, "copy_version");
 		so_jw_string(&w, version);
@@ -328,4 +334,109 @@ int so_yg_form_escape(const char *in, char *out, int size)
 	}
 	out[n] = '\0';
 	return n;
+}
+
+int so_yg_relay_add(char *frame, int len, int size, int from_port, int to_port, const u8 *data, u32 n)
+{
+	static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	u32 i;
+	int need = (int)((n + 2) / 3 * 4) + 12;
+	if (len == 0)
+		len = so_snprintf(frame, size, "{\"t\":\"msg\",\"d\":{\"k\":\"mu.relay\",\"s\":%d,\"p\":[", from_port);
+	else if (len + need + 4 > size)
+		return -1;
+	if (len + need + 4 > size)
+		return -1;
+	len += so_snprintf(frame + len, size - len, "%s[%d,\"", frame[len - 1] == '[' ? "" : ",", to_port);
+	for (i = 0; i < n; i += 3) {
+		u32 v = (u32)data[i] << 16 | (i + 1 < n ? (u32)data[i + 1] << 8 : 0) | (i + 2 < n ? data[i + 2] : 0);
+		frame[len++] = abc[v >> 18 & 63];
+		frame[len++] = abc[v >> 12 & 63];
+		frame[len++] = i + 1 < n ? abc[v >> 6 & 63] : '=';
+		frame[len++] = i + 2 < n ? abc[v & 63] : '=';
+	}
+	frame[len++] = '"';
+	frame[len++] = ']';
+	frame[len] = '\0';
+	return len;
+}
+
+int so_yg_relay_end(char *frame, int len, int size)
+{
+	if (len <= 0 || len + 4 > size)
+		return -1;
+	memcpy(frame + len, "]}}", 4);
+	return len + 3;
+}
+
+static int b64_value(char c)
+{
+	if (c >= 'A' && c <= 'Z')
+		return c - 'A';
+	if (c >= 'a' && c <= 'z')
+		return c - 'a' + 26;
+	if (c >= '0' && c <= '9')
+		return c - '0' + 52;
+	return c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+int so_yg_unb64(const char *s, int n, u8 *out, int max)
+{
+	int i, o = 0;
+	if (n <= 0 || n % 4)
+		return -1;
+	for (i = 0; i < n; i += 4) {
+		int last = i + 4 == n, a = b64_value(s[i]), b = b64_value(s[i + 1]);
+		int c = s[i + 2] == '=' && last ? -2 : b64_value(s[i + 2]);
+		int d = s[i + 3] == '=' && last ? -2 : b64_value(s[i + 3]);
+		if (a < 0 || b < 0 || c == -1 || d == -1 || (c == -2 && d != -2))
+			return -1;
+		if (o >= max)
+			return -1;
+		out[o++] = (u8)(a << 2 | b >> 4);
+		if (c >= 0) {
+			if (o >= max)
+				return -1;
+			out[o++] = (u8)((b & 15) << 4 | c >> 2);
+		}
+		if (d >= 0) {
+			if (o >= max)
+				return -1;
+			out[o++] = (u8)((c & 3) << 6 | d);
+		}
+	}
+	return o;
+}
+
+int so_yg_relay_parse(const SoJson *frame, int me, void (*fn)(int from, const u8 *data, u32 n, void *ctx), void *ctx)
+{
+	SoJson d, list, item, to, data;
+	char t[8], k[12];
+	static u8 dgram[1200];
+	long from;
+	int i, count;
+	so_json_get_string(frame, "t", t, sizeof(t), "");
+	if (strcmp(t, "msg") != 0 || so_json_get(frame, "d", &d) < 0 || so_json_type(&d) != SO_JSON_OBJECT)
+		return 0;
+	so_json_get_string(&d, "k", k, sizeof(k), "");
+	if (strcmp(k, "mu.relay") != 0)
+		return 0;
+	from = so_json_get_long(&d, "s", 0);
+	/* entries_for(): a sender seat 1-6 other than ours, then each entry */
+	if (from < 1 || from > 6 || from == me || so_json_get(&d, "p", &list) < 0 || so_json_type(&list) != SO_JSON_ARRAY)
+		return -1;
+	count = so_json_count(&list);
+	for (i = 0; i < count; i++) {
+		long port;
+		int n;
+		if (so_json_at(&list, i, &item) < 0 || so_json_type(&item) != SO_JSON_ARRAY || so_json_count(&item) != 2 ||
+			so_json_at(&item, 0, &to) < 0 || so_json_at(&item, 1, &data) < 0 || so_json_long(&to, &port) < 0 ||
+			port != me || so_json_type(&data) != SO_JSON_STRING)
+			continue;
+		/* (base64 has no escapes: the text between the quotes) */
+		n = so_yg_unb64(data.start + 1, (int)(data.end - data.start) - 2, dgram, sizeof(dgram));
+		if (n > 0)
+			fn((int)from, dgram, (u32)n, ctx);
+	}
+	return (int)from;
 }

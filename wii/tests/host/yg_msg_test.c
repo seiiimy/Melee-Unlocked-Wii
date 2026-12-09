@@ -7,6 +7,15 @@
 #include "so_yg_msg.h"
 
 static int failures;
+static int relay_got;
+static void on_dgram(int from, const u8 *d, u32 n, void *ctx)
+{
+	(void)ctx;
+	if (from == 1 && n == 3 && d[0] == 0xAA && d[2] == 0xCC)
+		relay_got++;
+	if (from == 1 && n == 1200)
+		relay_got += 10;
+}
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 int main(int argc, char **argv)
@@ -92,7 +101,7 @@ int main(int argc, char **argv)
 		fwrite(buf, 1, (size_t)n, f);
 		fclose(f);
 	}
-	if (argc > 3) {
+	if (argc > 3 && fopen(argv[3], "rb")) {
 		FILE *f = fopen(argv[3], "rb");
 		n = (int)fread(buf, 1, sizeof(buf) - 1, f);
 		fclose(f);
@@ -102,6 +111,37 @@ int main(int argc, char **argv)
 		printf("MU candidate -> Wii parser: %d (%s) token %016llx lan port %u ext port %u\n", n, n < 0 ? err : "ok",
 			(unsigned long long)cand.token, cand.lan_port, cand.ext_port);
 		CHECK(n == 1 && cand.token == 0x0123456789abcdefULL && cand.lan_port == 50001 && cand.ext_port == 50002);
+	}
+	/* the room relay's frame, both ways; argv[4] out (ours), argv[5] in (Melee Unlocked's) */
+	{
+		static char frame[8192];
+		static u8 big[1200];
+		u8 small[3] = { 0xAA, 0xBB, 0xCC };
+		int len = so_yg_relay_add(frame, 0, sizeof(frame), 1, 2, small, 3);
+		memset(big, 0x5A, sizeof(big));
+		len = so_yg_relay_add(frame, len, sizeof(frame), 1, 2, big, sizeof(big));
+		len = so_yg_relay_add(frame, len, sizeof(frame), 1, 3, small, 3);	/* for another seat */
+		len = so_yg_relay_end(frame, len, sizeof(frame));
+		CHECK(len > 0 && so_json_parse(&doc, frame, (u32)len) == 0);
+		relay_got = 0;
+		CHECK(so_yg_relay_parse(&doc, 2, on_dgram, NULL) == 1 && relay_got == 11);	/* both, none for seat 3 */
+		CHECK(so_yg_relay_parse(&doc, 1, on_dgram, NULL) < 0);	/* our own seat */
+		{ char tiny[64]; CHECK(so_yg_relay_add(tiny, 0, sizeof(tiny), 1, 2, big, sizeof(big)) < 0); }
+		if (argc > 4) {
+			FILE *f = fopen(argv[4], "wb");
+			fwrite(frame, 1, (size_t)len, f);
+			fclose(f);
+		}
+		if (argc > 5) {
+			FILE *f = fopen(argv[5], "rb");
+			n = (int)fread(frame, 1, sizeof(frame) - 1, f);
+			fclose(f);
+			frame[n] = '\0';
+			relay_got = 0;
+			CHECK(so_json_parse(&doc, frame, (u32)n) == 0 && so_yg_relay_parse(&doc, 2, on_dgram, NULL) == 1);
+			printf("Melee Unlocked relay frame -> Wii: %d datagram(s) for port 2\n", relay_got);
+			CHECK(relay_got == 11);
+		}
 	}
 	printf("%s (%d failures)\n", failures ? "FAILED" : "ok", failures);
 	return failures != 0;

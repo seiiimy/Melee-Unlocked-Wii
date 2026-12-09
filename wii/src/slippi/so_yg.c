@@ -20,7 +20,7 @@
 #define PUNCH_MS 8000	/* yougame_link.cpp punch(): two machines */
 #define PUNCH_TAIL_MS 600	/* answering after success */
 
-enum { PH_STUN, PH_SESSION, PH_PUNCH };
+enum { PH_STUN, PH_SESSION, PH_PUNCH, PH_RELAY };
 
 typedef struct {
 	SoMmState state;
@@ -45,7 +45,7 @@ typedef struct {
 	int found, acked;
 	u32 chosen_addr;
 	u16 chosen_port;
-	u32 punch_start, probe_at, done_at;
+	u32 punch_start, probe_at, done_at, relay_at;
 	int signin_shown;
 	int kept;	/* stopped while signing in: the session carries on */
 } Yg;
@@ -271,9 +271,11 @@ static void poll_punch(void)
 		so_log("yg: connect failed after %u ms: heard %s, acked %s", (unsigned)(now - yg.punch_start),
 			yg.found ? "yes" : "no", yg.acked ? "yes" : "no");
 		so_ygws_report(0, "none", now - yg.punch_start);
-		/* (no room relay on the Wii yet: Melee Unlocked's seat fails as with
-		 * any copy that never agrees to it) */
-		fail("Could not connect to the opponent (both behind strict NATs?)");
+		/* as Melee Unlocked: both seats agree, then the room relays */
+		so_ygws_relay_agree();
+		yg.relay_at = now;
+		yg.phase = PH_RELAY;
+		SO_PHASE("yg relay");
 		return;
 	}
 	if (now - yg.probe_at >= PROBE_EVERY_MS) {
@@ -283,6 +285,21 @@ static void poll_punch(void)
 			for (i = 0; i < yg.cand_count; i++)
 				send_probe(yg.cand_addr[i], yg.cand_port[i], SO_YG_PROBE);
 		yg.probe_at = now;
+	}
+}
+
+static void poll_relay(void)
+{
+	int st = so_ygws_relay_state();
+	if (st == 1) {
+		yg.chosen_addr = SO_RELAY_NET | (u32)(yg.peer.them.slot + 1);
+		yg.chosen_port = SO_RELAY_PORT;
+		fill_result();
+		so_socket_flush();	/* the punch's leftovers */
+		so_log("yg: matched over the room relay (%s): we are port %d", yg.result.match_id, yg.peer.my_slot + 1);
+		yg.state = SO_MM_MATCHED;
+	} else if (st < 0 || so_time_ms() - yg.relay_at > 8000 || so_ygws_state() == SO_YGWS_FAILED) {
+		fail("Could not connect to the opponent (no direct path, no room relay)");
 	}
 }
 
@@ -438,6 +455,9 @@ void so_yg_poll(void)
 	case PH_PUNCH:
 		poll_punch();
 		break;
+	case PH_RELAY:
+		poll_relay();
+		break;
 	}
 }
 
@@ -451,8 +471,10 @@ void so_yg_stop(void)
 		yg.kept = 1;
 		return;
 	}
-	if (yg.phase != PH_STUN || yg.state != SO_MM_IDLE)
+	if (yg.phase != PH_STUN || yg.state != SO_MM_IDLE) {
+		so_ygws_relay_off();
 		so_ygws_cancel();
+	}
 	yg.phase = PH_STUN;
 	yg.state = SO_MM_IDLE;
 }

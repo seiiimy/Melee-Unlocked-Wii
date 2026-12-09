@@ -11,10 +11,10 @@ for cc in gcc powerpc-linux-gnu-gcc; do
 	$cc -std=gnu99 -O2 -Wall -I$T -I$S -o $B/yg_msg_test.$cc $T/yg_msg_test.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c
 done
 $B/yg_msg_test.gcc
-$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/probe.bin $B/wii_cand.json
+$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/probe.bin $B/wii_cand.json x $B/wii_relay.json
 g++ -std=c++17 -I$MU/port/runtime/hle -I$MU/port/runtime -I$MU/port/third_party $T/yg_mu_check.cpp -o $B/yg_mu_check
-$B/yg_mu_check $B/wii_cand.json $B/probe.bin $B/mu_cand.json
-$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/p2.bin $B/c2.json $B/mu_cand.json
+$B/yg_mu_check $B/wii_cand.json $B/probe.bin $B/mu_cand.json $B/wii_relay.json $B/mu_relay.json
+$Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/p2.bin $B/c2.json $B/mu_cand.json $B/x.json $B/mu_relay.json
 
 for f in $(find libs/bearssl/src -name '*.c'); do
 	o=$B/bssl-ppc/$(echo $f | tr / _).o
@@ -34,7 +34,16 @@ trap 'kill $FX' EXIT
 while [ ! -s $B/pf ]; do sleep 0.2; done
 P=$(cat $B/pf)
 YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA > $B/c1.out 2>&1 &
-YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/c2.out 2>&1
-wait %2 2>/dev/null || true
+C1=$!
+YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/c2.out 2>&1 || true
+wait $C1 || true
 grep -h "MATCHED\|ERROR\|path:" $B/c1.out $B/c2.out
 grep -q MATCHED $B/c1.out && grep -q MATCHED $B/c2.out && echo "yg e2e: ok"
+
+# the same with every probe lost (two strict NATs): the room relay
+YG_BLOCK_PUNCH=1 YG_ROOT=$B/r1 $Q $B/yg_e2e http://127.0.0.1:$P 41001 $SHA > $B/c1.out 2>&1 &
+C1=$!
+YG_BLOCK_PUNCH=1 YG_ROOT=$B/r2 $Q $B/yg_e2e http://127.0.0.1:$P 41002 $SHA > $B/c2.out 2>&1 || true
+wait $C1 || true
+grep -h "MATCHED\|ERROR\|path:" $B/c1.out $B/c2.out
+grep -q "10.255.0" $B/c1.out && grep -q "10.255.0" $B/c2.out && echo "yg e2e relay: ok"

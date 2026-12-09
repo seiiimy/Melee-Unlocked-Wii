@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "so_platform.h"
 #include "so_socket.h"
 
@@ -32,9 +33,41 @@ int so_socket_open(u16 port)
 	return 0;
 }
 
+/* the relay hook and injected datagrams, as so_socket_ogc.c */
+static SoRelaySend volatile s_relay;
+static pthread_mutex_t s_inj_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { u32 addr; u16 port; u32 len; u8 data[1536]; } s_inj[64];
+static u32 s_inj_head, s_inj_tail;
+
+void so_socket_set_relay(SoRelaySend fn)
+{
+	s_relay = fn;
+}
+
+void so_socket_inject(u32 addr, u16 port, const void *data, u32 len)
+{
+	pthread_mutex_lock(&s_inj_lock);
+	if (s_inj_head - s_inj_tail < 64 && len <= 1536) {
+		s_inj[s_inj_head % 64].addr = addr;
+		s_inj[s_inj_head % 64].port = port;
+		s_inj[s_inj_head % 64].len = len;
+		memcpy(s_inj[s_inj_head % 64].data, data, len);
+		s_inj_head++;
+	}
+	pthread_mutex_unlock(&s_inj_lock);
+}
+
 int so_socket_send(u32 addr, u16 port, const void *data, u32 len)
 {
 	struct sockaddr_in to;
+	SoRelaySend relay = s_relay;
+	if (relay && (addr & 0xFFFF0000u) == SO_RELAY_NET) {
+		relay(addr, port, data, len);
+		return (int)len;
+	}
+	/* tests: YG_BLOCK_PUNCH=1 loses every probe, as two strict NATs would */
+	if (getenv("YG_BLOCK_PUNCH") && len == 14 && !memcmp(data, "YGP2", 4))
+		return (int)len;
 	memset(&to, 0, sizeof(to));
 	to.sin_family = AF_INET;
 	to.sin_addr.s_addr = addr;	/* network byte order, as on the Wii */
@@ -46,7 +79,19 @@ int so_socket_receive(u32 *addr, u16 *port, void *buf, u32 size, u64 *arrived_us
 {
 	struct sockaddr_in from;
 	socklen_t fl = sizeof(from);
-	ssize_t n = recvfrom(s_udp, buf, size, 0, (struct sockaddr *)&from, &fl);
+	ssize_t n;
+	pthread_mutex_lock(&s_inj_lock);
+	if (s_inj_tail != s_inj_head) {
+		u32 k = s_inj_tail++ % 64;
+		n = s_inj[k].len < size ? s_inj[k].len : size;
+		memcpy(buf, s_inj[k].data, (size_t)n);
+		*addr = s_inj[k].addr;
+		*port = s_inj[k].port;
+		pthread_mutex_unlock(&s_inj_lock);
+		return (int)n;
+	}
+	pthread_mutex_unlock(&s_inj_lock);
+	n = recvfrom(s_udp, buf, size, 0, (struct sockaddr *)&from, &fl);
 	if (n < 0)
 		return 0;
 	*addr = from.sin_addr.s_addr;

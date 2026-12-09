@@ -42,6 +42,22 @@ static int s_peer_ready;
 static char s_report[128];
 static int s_report_pending;
 
+/* the room relay */
+#define RELAY_AGREE_MS 5000
+#define RELAY_FLUSH_MS 16	/* Melee Unlocked's kFlushMs */
+#define RELAY_POLL_MS 2
+#define RELAY_SLOTS 48
+#define RELAY_FRAME_MAX (8 * 1024)	/* one room msg (Rooms takes 16 KiB; Melee Unlocked 12) */
+typedef struct {
+	u8 to;
+	u16 len;
+	u8 data[1200];
+} RelaySlot;
+static RelaySlot *s_rtx;
+static u32 s_rtx_head, s_rtx_tail;
+static volatile int s_relay_want, s_relay_state, s_peer_relay_ok;
+static volatile int s_my_port;	/* 1-based, for the relay */
+
 /* the thread's own */
 static char s_client_id[96], s_refresh[768], s_access[2048], s_name[48], s_build[96];
 static u32 s_access_until;
@@ -354,7 +370,7 @@ static int device_signin(u32 id)
 	u32 until, wait;
 	int status, n;
 	so_yg_form_escape(s_client_id, cid, sizeof(cid));
-	so_snprintf(form, sizeof(form), "client_id=%s&scope=player", cid);
+	so_snprintf(form, sizeof(form), "client_id=%s&scope=player&device_label=Wii", cid);
 	n = form_post(id, "/oauth/device_authorization", form, &status);
 	if (status != 200 || so_yg_device_code_parse(s_resp, (u32)(n > 0 ? n : 0), &dc) < 0) {
 		fail(id, status == 0 ? "Could not reach YouGame" : "Couldn't start the YouGame sign-in. Try again.");
@@ -390,7 +406,11 @@ static int device_signin(u32 id)
 			wait += 5000;
 		else if (status == 400 && strcmp(error, "authorization_pending") == 0)
 			continue;
-		else if (status != 0 && status < 500 && status != 429)
+		else if (status == 400 && strcmp(error, "access_denied") == 0) {
+			if (!stopped(id))
+				fail(id, "The YouGame sign-in was declined");
+			return -1;
+		} else if (status != 0 && status < 500 && status != 429)
 			break;
 	}
 	if (!stopped(id))
@@ -482,8 +502,10 @@ static int find_build(u32 id)
 	}
 	so_yg_form_escape(s_p.slug, slug, sizeof(slug));
 	so_yg_form_escape(s_p.version, ver, sizeof(ver));
-	so_snprintf(u, sizeof(u), "%s/api/native/builds/by-file?slug=%s&sha256=%s%s%s", s_p.site, slug, sha,
-		ver[0] ? "&version=" : "", ver);
+	/* system: what this is, honestly; the site names no build for it until
+	 * YouGame lists Wii copies (outside-build.ts hostSystem has none) */
+	so_snprintf(u, sizeof(u), "%s/api/native/builds/by-file?slug=%s&sha256=%s%s%s&system=wii-ppc", s_p.site, slug,
+		sha, ver[0] ? "&version=" : "", ver);
 	n = http(id, "GET", u, NULL, NULL, NULL, &status);
 	if (status == 200)
 		json_text(s_resp, n, "build_id", s_build, sizeof(s_build));
@@ -652,6 +674,84 @@ static int queue(u32 id)
 	return -1;
 }
 
+/* so_socket's hook (network thread): queued for the room thread */
+static void relay_send(u32 addr, u16 port, const u8 *data, u32 len)
+{
+	RelaySlot *slot;
+	(void)port;
+	if (len > sizeof(slot->data))
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_rtx_head - s_rtx_tail >= RELAY_SLOTS)
+		s_rtx_tail++;	/* the oldest goes first, as UDP loss: ENet resends */
+	slot = &s_rtx[s_rtx_head % RELAY_SLOTS];
+	slot->to = (u8)(addr & 0xFF);
+	slot->len = (u16)len;
+	memcpy(slot->data, data, len);
+	s_rtx_head++;
+	so_mutex_unlock(&s_lock);
+}
+
+/* Sends what the hook queued, as few room messages as fit. */
+static void relay_flush(void)
+{
+	static char frame[RELAY_FRAME_MAX + 64];
+	static RelaySlot slot;
+	int len = 0;
+	for (;;) {
+		int n;
+		so_mutex_lock(&s_lock);
+		if (s_rtx_tail == s_rtx_head) {
+			so_mutex_unlock(&s_lock);
+			break;
+		}
+		slot = s_rtx[s_rtx_tail % RELAY_SLOTS];
+		so_mutex_unlock(&s_lock);
+		n = so_yg_relay_add(frame, len, RELAY_FRAME_MAX, s_my_port, slot.to, slot.data, slot.len);
+		if (n < 0 && len) {
+			if (so_yg_relay_end(frame, len, sizeof(frame)) > 0)
+				ws_send(frame);
+			len = 0;
+			continue;	/* the same datagram, in a new frame */
+		}
+		len = n < 0 ? 0 : n;
+		so_mutex_lock(&s_lock);
+		s_rtx_tail++;
+		so_mutex_unlock(&s_lock);
+	}
+	if (len && so_yg_relay_end(frame, len, sizeof(frame)) > 0)
+		ws_send(frame);
+}
+
+static void relay_in(int from, const u8 *data, u32 n, void *ctx)
+{
+	(void)ctx;
+	so_socket_inject(SO_RELAY_NET | (u32)from, SO_RELAY_PORT, data, n);
+}
+
+/* The opponent's relay words; 1 when the frame was one. */
+static int relay_frame(const SoJson *frame, const char *their_conn, int their_port)
+{
+	SoJson d;
+	char from[64], kind[16], compat[24];
+	so_json_get_string(frame, "from", from, sizeof(from), "");
+	if (strcmp(from, their_conn) != 0 || so_json_get(frame, "d", &d) < 0 || so_json_type(&d) != SO_JSON_OBJECT)
+		return 0;
+	so_json_get_string(&d, "k", kind, sizeof(kind), "");
+	if (strcmp(kind, "mu.relay") == 0) {
+		if (s_relay_state == 1 && so_json_get_long(&d, "s", 0) == their_port)
+			so_yg_relay_parse(frame, s_my_port, relay_in, NULL);
+		return 1;
+	}
+	so_json_get_string(&d, "kind", kind, sizeof(kind), "");
+	so_json_get_string(&d, "compat", compat, sizeof(compat), "");
+	if (strcmp(kind, "mu-relay-ok") == 0 && so_json_get_long(&d, "v", 0) == 1 && strcmp(compat, SO_YG_COMPAT) == 0) {
+		s_peer_relay_ok = 1;
+		return 1;
+	}
+	return 0;
+}
+
 static void publish_peer(u32 id, const SoYgwsPeer *p)
 {
 	so_mutex_lock(&s_lock);
@@ -672,7 +772,7 @@ static void room(u32 id)
 	char enc[1600], me[64] = "";
 	SoYgSeat seats[SO_YG_MAX_SEATS];
 	int nseats = 0, have_peer = 0;
-	u32 ping_at, cand_at = 0, full_at = 0, after_peer = 0;
+	u32 ping_at, cand_at = 0, full_at = 0, after_peer = 0, agree_until = 0, flush_at = 0;
 	so_yg_form_escape(s_ticket, enc, sizeof(enc));
 	so_snprintf(path, sizeof(path), "/room/%s?ticket=%s", s_room, enc);
 	if (ws_connect(id, s_ticket_url, path) < 0) {
@@ -681,9 +781,11 @@ static void room(u32 id)
 	}
 	set_state(id, SO_YGWS_ROOM);
 	memset(&peer, 0, sizeof(peer));
+	s_relay_want = s_relay_state = s_peer_relay_ok = 0;
+	s_rtx_head = s_rtx_tail = 0;
 	ping_at = so_time_ms();
 	while (!stopped(id)) {
-		int res = so_ws_poll(s_ws, POLL_MS), i, mine = -1, other = -1;
+		int res = so_ws_poll(s_ws, s_relay_state == 1 ? RELAY_POLL_MS : POLL_MS), i, mine = -1, other = -1;
 		u32 now = so_time_ms();
 		if (res == SO_WS_MESSAGE) {
 			SoJson doc;
@@ -705,6 +807,8 @@ static void room(u32 id)
 					nseats = n;
 				if (strcmp(t, "leave") == 0 && !have_peer)
 					full_at = 0;
+			} else if (strcmp(t, "msg") == 0 && peer.them.conn[0] && relay_frame(&doc, peer.them.conn, peer.them.slot + 1)) {
+				/* (mu-relay-ok or mu.relay from the opponent) */
 			} else if (!have_peer && strcmp(t, "msg") == 0) {
 				char err[96];
 				int r = so_yg_cand_parse(&doc, SO_YG_COMPAT, &peer.peer, err, sizeof(err));
@@ -740,6 +844,7 @@ static void room(u32 id)
 		}
 		if (!have_peer && mine >= 0 && other >= 0) {
 			peer.my_slot = seats[mine].slot;
+			s_my_port = peer.my_slot + 1;
 			peer.me = seats[mine];
 			peer.them = seats[other];
 			if (!full_at)
@@ -767,11 +872,34 @@ static void room(u32 id)
 		so_mutex_unlock(&s_lock);
 		if (out[0])
 			ws_send(out);
+		/* the room relay: agreed by both seats, then 16 ms flushes */
+		if (s_relay_want && !agree_until) {
+			static const char ok[] = "{\"t\":\"msg\",\"d\":{\"kind\":\"mu-relay-ok\",\"v\":1,\"compat\":\"" SO_YG_COMPAT "\"}}";
+			ws_send(ok);
+			agree_until = now + RELAY_AGREE_MS;
+			so_log("yg: own UDP failed: asking the opponent for the room relay");
+		}
+		if (agree_until && s_relay_state == 0) {
+			if (s_peer_relay_ok) {
+				so_socket_set_relay(relay_send);
+				s_relay_state = 1;
+				so_log("yg: every seat agreed: this match uses the room relay");
+			} else if ((s32)(now - agree_until) > 0) {
+				s_relay_state = -1;
+				so_log("yg: room relay not agreed");
+			}
+		}
+		if (s_relay_state == 1 && now - flush_at >= RELAY_FLUSH_MS) {
+			relay_flush();
+			flush_at = now;
+		}
 		if (now - ping_at >= ROOM_PING_MS) {
 			ws_ping();
 			ping_at = now;
 		}
 	}
+	if (s_relay_state == 1)
+		so_socket_set_relay(NULL);
 	ws_end();
 }
 
@@ -828,7 +956,8 @@ int so_ygws_start(const SoYgwsParams *params)
 		s_wstls = (SoTls *)memalign(32, sizeof(SoTls));
 		s_ws = (SoWs *)malloc(sizeof(SoWs));
 		s_resp = (char *)malloc(RESP_MAX);
-		if (!s_http || !s_wstls || !s_ws || !s_resp || so_mutex_init(&s_lock) < 0 || so_event_init(&s_wake) < 0)
+		s_rtx = (RelaySlot *)malloc(sizeof(RelaySlot) * RELAY_SLOTS);
+		if (!s_http || !s_wstls || !s_ws || !s_resp || !s_rtx || so_mutex_init(&s_lock) < 0 || so_event_init(&s_wake) < 0)
 			return -1;
 		if (so_thread_start(SessionThread, NULL, NULL, 64 * 1024, 0) < 0)
 			return -2;
@@ -900,4 +1029,19 @@ void so_ygws_report(int ok, const char *via, u32 ms)
 	strlcpy(s_report, text, sizeof(s_report));
 	s_report_pending = 1;
 	so_mutex_unlock(&s_lock);
+}
+
+void so_ygws_relay_agree(void)
+{
+	s_relay_want = 1;
+}
+
+int so_ygws_relay_state(void)
+{
+	return s_relay_state;
+}
+
+void so_ygws_relay_off(void)
+{
+	so_socket_set_relay(NULL);
 }

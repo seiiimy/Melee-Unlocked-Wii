@@ -61,6 +61,16 @@ int so_ygws_take_peer(SoYgwsPeer *out);
 void so_ygws_error(char *out, int size);
 /* SO_YGWS_SIGNIN: "Go to <url> and enter <code>" */
 void so_ygws_signin_text(char *out, int size);
+/* The room relay, when the punch found no way (yougame_link.cpp
+ * own_udp_relay, yougame_room_relay.h): every seat says mu-relay-ok and
+ * waits 5 s for the others; then the match's datagrams ride the room as
+ * {t:"msg",d:{k:"mu.relay",s:<port>,p:[[<to port>,"<base64>"],...]}},
+ * one message every 16 ms. so_ygws_relay_agree starts the agreement;
+ * so_ygws_relay_state: 0 waiting, 1 on (so_socket's relay hook set), -1
+ * not agreed. */
+void so_ygws_relay_agree(void);
+int so_ygws_relay_state(void);
+void so_ygws_relay_off(void);
 /* The punch's outcome, for the room (linkReport). */
 void so_ygws_report(int ok, const char *via, u32 ms);
 #endif

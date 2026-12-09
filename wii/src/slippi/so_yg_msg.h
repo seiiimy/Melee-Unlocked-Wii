@@ -74,6 +74,18 @@ typedef struct {
  * cannot play: another compatibility key, or no token (a links seat). */
 int so_yg_cand_parse(const SoJson *frame, const char *compat, SoYgCand *out, char *error, int error_size);
 
+/* The room relay's frame (yougame_room_relay.h frames()):
+ * {"t":"msg","d":{"k":"mu.relay","s":<from>,"p":[[<to>,"<base64>"],...]}}.
+ * so_yg_relay_add appends one datagram (starting the frame at len 0) and
+ * returns the new length, or < 0 when it does not fit; so_yg_relay_end
+ * closes it. */
+int so_yg_relay_add(char *frame, int len, int size, int from_port, int to_port, const u8 *data, u32 n);
+int so_yg_relay_end(char *frame, int len, int size);
+/* Calls `fn` for each datagram in a relay frame addressed to `me`; returns
+ * the sender's port, 0 for another frame, < 0 for a malformed one. */
+int so_yg_relay_parse(const SoJson *frame, int me, void (*fn)(int from, const u8 *data, u32 n, void *ctx), void *ctx);
+/* Strict padded base64 (room_relay::unb64). Returns the length or < 0. */
+int so_yg_unb64(const char *s, int n, u8 *out, int max);
 /* {"t":"linkReport",...} as Melee Unlocked sends it for own UDP. */
 int so_yg_link_report(char *out, int size, int ok, const char *via, u32 ms);
 

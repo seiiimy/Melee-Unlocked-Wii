@@ -189,8 +189,10 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   `/apps/melee/slippi/yougame.json`: keep it private. No Slippi account is needed.
 - **How it connects** (as Melee Unlocked does for a copy without YouGame's links helper): STUN,
   the YouGame ticket and queue, the match's room, then both sides punch through with probes to
-  each other's LAN and internet addresses. Room key `mu-any-p2` (Melee Unlocked's vanilla key).
-- **Not yet:** Ranked, Teams, the room relay for two strict NATs, and federated matchmaking.
+  each other's LAN and internet addresses. When no probe gets through (two strict NATs), both
+  sides agree to the room relay: the match's datagrams ride the room's connection, slower but
+  playable. Room key `mu-any-p2` (Melee Unlocked's vanilla key).
+- **Not yet:** Ranked, Teams and federated matchmaking.
 - **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
   `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
   whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`).

@@ -21,10 +21,21 @@
   two BE Wii clients matched via MU fake site + OAuth fixture, punched UDP path verified.
 - libogc-header syntax check: all touched files compile clean (pre-existing env errors unchanged).
 
+## Round 2 (research + relay)
+- yougame.co/sdk.md confirms: device-code OAuth (+`device_label`, `access_denied`), `direct` = both name each
+  other → private room; uploads exist only for Windows/Mac/Linux zips; "GameCube and Wii" there means desktop
+  builds reading the player's disc, not consoles. → a Wii DOL can't be listed today: needs YouGame/MU owner.
+  The Wii now sends `system=wii-ppc` to by-file (honest; no stand-in claimed).
+- TLS: current yougame.co certs from Google Trust Services WE1/WR1 → GTS Root R4/R1, already in so_tls_ta.c
+  (older GoDaddy certs seen in June; GoDaddy root not included). Host→issuer mapping unconfirmed.
+- Unranked sends `after_match:"stay"` like MU. MU's rules digest is empty outside Ranked → `mu-any-p2` holds.
+- Room relay done: `mu-relay-ok` agreement (5 s) + `mu.relay` frames every 16 ms; so_socket relay hook
+  (10.255.0.<port>:7777) + inject. Cross-checked with MU's entries_for()/frames(); e2e with probes blocked.
+- SO_WS_MESSAGE_MAX 8→16 KiB (MU relay frames up to 12 KiB); +16 KiB heap for Slippi's mm socket too.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build
   of `melee-unlocked` (owner action). TLS roots for yougame.co/rooms host unverified (so_tls_ta.c).
-- Room relay (`mu-relay-ok` + `mu.relay` frames) not implemented: strict-NAT pairs fail cleanly.
 - Direct over YouGame (`direct` code) implemented, untested. Ranked/Teams/federated deferred.
 - Launcher with 8 rows uses compact layout; not seen on a TV.

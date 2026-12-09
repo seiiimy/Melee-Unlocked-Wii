@@ -18,6 +18,7 @@
 #include "so_socket.h"
 #include "so_util.h"
 #include "so_yg.h"
+#include "so_provider.h"
 #include "string.h"
 #include "enet/enet.h"
 
@@ -69,6 +70,7 @@ static struct {
 /* Set by the launcher's "YouGame Online" (so_wii.c) before so_client_init */
 static u8 s_provider;
 static char s_yg_build[64];
+static u8 s_have_account;	/* user.json loaded: Slippi's matchmaking can be used */
 
 void so_client_set_provider(int provider, const char *build_path)
 {
@@ -514,6 +516,7 @@ int so_client_init(void)
 	c.init_ms = so_time_ms();
 	SO_PHASE("init config");
 	res = so_config_load(&c.config, &c.user);
+	s_have_account = res == 0;
 	if (s_provider)
 		c.config.provider = s_provider;
 	if (s_yg_build[0] && !c.config.yg_build_path[0])
@@ -784,4 +787,44 @@ void so_client_lock(void)
 void so_client_unlock(void)
 {
 	so_mutex_unlock(&c.lock);
+}
+
+/* ---- the service, switched from the Online Play screen (Z) -------------- */
+
+int so_client_provider(void)
+{
+	return yougame() ? SO_PROVIDER_YOUGAME : SO_PROVIDER_SLIPPI;
+}
+
+int so_client_have_account(void)
+{
+	return s_have_account;
+}
+
+int so_client_switch_provider(int provider)
+{
+	SoSwitchResult res;
+	so_mutex_lock(&c.lock);
+	res = so_provider_check(c.state == SO_CLIENT_OFF,
+		c.state == SO_CLIENT_CONNECTING || c.state == SO_CLIENT_CONNECTED,
+		s_have_account, so_client_provider(), provider);
+	if (res == SO_SWITCH_OK) {
+		if (c.state == SO_CLIENT_SEARCHING || c.state == SO_CLIENT_DISCONNECTED ||
+		    c.state == SO_CLIENT_ERROR) {
+			/* the old service's search (or its room, after a match)
+			 * ends on the network thread; begin_search, if it is
+			 * resolving, sees cancel_requested and gives up */
+			c.cancel_requested = 1;
+			c.search_requested = 0;
+			set_state(SO_CLIENT_IDLE);
+		}
+		c.error[0] = '\0';
+		c.config.provider = (u8)provider;
+		so_log("client: matchmaking switched to %s", so_provider_name(provider));
+	} else if (res != SO_SWITCH_SAME) {
+		so_log("client: no switch to %s (%d)", so_provider_name(provider), (int)res);
+	}
+	so_mutex_unlock(&c.lock);
+	so_event_signal(&c.wake);
+	return (int)res;
 }

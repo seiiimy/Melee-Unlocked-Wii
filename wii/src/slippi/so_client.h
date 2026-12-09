@@ -40,6 +40,16 @@ typedef enum {
 void so_client_set_provider(int provider, const char *build_path);
 int so_client_init(void);
 
+/* The matchmaking in use (SO_PROVIDER_*): the launcher's choice, then the
+ * Online Play screen's Z (so_wii_switch_provider). */
+int so_client_provider(void);
+/* True when Slippi's account (user.json) was loaded. */
+int so_client_have_account(void);
+/* Switches the matchmaking for the next search (so_provider.h's
+ * SoSwitchResult): refused during a match, and to Slippi without an
+ * account. A search in progress is cancelled. */
+int so_client_switch_provider(int provider);
+
 /* True when Melee should run Slippi's online codeset (through Slippi's
  * bootloader, served by the EXI device) instead of the console codeset: an
  * account and /slippi/netplay.gct are present, and the self-test is

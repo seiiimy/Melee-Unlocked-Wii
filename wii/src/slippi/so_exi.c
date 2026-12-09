@@ -9,6 +9,7 @@
 #include "so_rollback.h"
 #include "so_alloc.h"
 #include "so_client.h"
+#include "so_yg.h"
 #include "so_entropy.h"
 #include "so_files.h"
 #include "so_netplay.h"
@@ -1503,6 +1504,12 @@ static void on_online_status(void)
 	if (so_client_state() == SO_CLIENT_OFF)
 		return;	/* not logged in: the online modes stay locked */
 	r[0] = 1;
+	if (so_client_provider() == SO_PROVIDER_YOUGAME) {
+		/* YouGame's searches (Z on Online Play switches): its own
+		 * players, not this Slippi account's name and code */
+		so_game_string("YouGame Online", 15, r + 0x01);
+		return;
+	}
 	so_game_string(user->display_name, 15, r + 0x01);
 	so_game_connect_code(user->connect_code, r + 0x20);
 }

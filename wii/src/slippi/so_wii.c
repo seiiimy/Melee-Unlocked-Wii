@@ -24,9 +24,11 @@
 #include "so_config.h"
 #include "so_files.h"
 #include "so_platform.h"
+#include "so_provider.h"
 #include "so_util.h"
 #include "so_wii.h"
 #include "string.h"
+#include <stdio.h>
 
 #define BLOB(name)                                                            \
     extern const u8 melee_gecko_##name[];                                     \
@@ -362,4 +364,29 @@ int so_wii_start(const SoWiiSettings* settings)
     }
     list_end();
     return 0;
+}
+
+/* ---- Slippi / YouGame from the Online Play screen (online_switch.c) ----- */
+
+int so_wii_provider(void)
+{
+    if (s_settings == NULL || !s_settings->online || so_client_state() == SO_CLIENT_OFF)
+        return -1;
+    return so_client_provider();
+}
+
+int so_wii_switch_provider(int provider)
+{
+    if (s_settings == NULL || !s_settings->online)
+        return SO_SWITCH_OFF;
+    return so_client_switch_provider(provider);
+}
+
+void so_wii_provider_hint(int refused, char* out, int size)
+{
+    if (refused < 0) {
+        snprintf(out, (size_t) size, "%s", so_provider_refusal((SoSwitchResult) refused));
+        return;
+    }
+    so_provider_hint(so_client_provider(), so_client_have_account(), out, size);
 }

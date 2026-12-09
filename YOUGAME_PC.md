@@ -25,6 +25,13 @@ Rama `yougame-provider` (3 commits sobre melee-wii 1.1.1). Si aún no está en G
 `MU=../melee-unlocked sh wii/tests/host/yg_run.sh` → debe terminar con `yg e2e: ok`, `relay: ok`, `reconnect: ok`.
 (Usa el servidor falso de Melee Unlocked: no es el YouGame real.)
 
+## 2b. Compilar con los scripts (Windows)
+
+Copia `wii/tools/pc-build/*` y `melee-wii-yougame.patch` (`git diff 7ec27bebc` de este repo) a
+`Documentos\melee\yougame\` y haz doble clic en `BUILD.bat`. devkitPPC sale de la imagen oficial
+`devkitpro/devkitppc` de Docker Hub (`pull_dkp.py`, sin Docker); libogc 3.1.0 se compila con `catnip`.
+Cuando el parche cambia, `build.sh` lo vuelve a aplicar solo. Resultado en `yougame\out\`.
+
 ## 3. En la Wii
 
 1. Copia el zip a la SD como siempre. Launcher > Settings: **Diagnostics** activado.
@@ -34,7 +41,10 @@ Rama `yougame-provider` (3 commits sobre melee-wii 1.1.1). Si aún no está en G
    `yougame_site=https://staging.yougame.co`
 4. **YouGame Online** > Online Play > Unranked. La primera vez sale un código en el cuadro de error:
    ábrelo en el celular, apruébalo y vuelve a buscar.
-5. Pruebas: Wii (Wi-Fi) ↔ PC con Melee Unlocked; Wii (cable LAN) ↔ PC; Wii ↔ Wii. 3 partidas cada una.
+5. **Z en Online Play** cambia entre YouGame y Slippi (como en Melee Unlocked): la línea de abajo dice
+   cuál se usa ("YouGame Online   Z: Slippi"). Sin `user.json` no pasa a Slippi; durante una partida, no cambia.
+   La elección queda guardada para la próxima vez.
+6. Pruebas: Wii (Wi-Fi) ↔ PC con Melee Unlocked; Wii (cable LAN) ↔ PC; Wii ↔ Wii. 3 partidas cada una.
 
 ## 4. Medir
 

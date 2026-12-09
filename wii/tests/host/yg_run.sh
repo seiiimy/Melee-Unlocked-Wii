@@ -11,6 +11,11 @@ for cc in gcc powerpc-linux-gnu-gcc; do
 	$cc -std=gnu99 -O2 -Wall -I$T -I$S -o $B/yg_msg_test.$cc $T/yg_msg_test.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c
 done
 $B/yg_msg_test.gcc
+# the Online Play screen's Z: Slippi / YouGame (so_provider.c), native and big-endian
+gcc -std=gnu99 -O2 -Wall -Wextra -I$S -o $B/yg_provider_test.gcc $T/yg_provider_test.c $S/so_provider.c
+powerpc-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -I$S -o $B/yg_provider_test.ppc $T/yg_provider_test.c $S/so_provider.c
+$B/yg_provider_test.gcc
+$Q $B/yg_provider_test.ppc
 $Q $B/yg_msg_test.powerpc-linux-gnu-gcc $B/probe.bin $B/wii_cand.json x $B/wii_relay.json
 g++ -std=c++17 -I$MU/port/runtime/hle -I$MU/port/runtime -I$MU/port/third_party $T/yg_mu_check.cpp -o $B/yg_mu_check
 $B/yg_mu_check $B/wii_cand.json $B/probe.bin $B/mu_cand.json $B/wii_relay.json $B/mu_relay.json

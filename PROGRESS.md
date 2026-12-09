@@ -47,6 +47,19 @@
 - Launcher: 8 rows overlapped the status lines (y 384) → pitch 33 for 8 rows.
 - `YOUGAME_PC.md`: build/test/measure steps in Spanish for the user.
 
+## Round 5 (Z: Slippi / YouGame, as Melee Unlocked's online pages)
+- Built and run on the user's PC (WSL + devkitPPC from the official devkitpro/devkitppc image, libogc 3.1.0
+  with catnip): boots in Dolphin, launcher shows YouGame Online, Online Play opens. Host suite passes there.
+- `so_provider.{h,c}`: the switch rules (refused in a match, to Slippi without user.json) and the line;
+  host test `yg_provider_test.c` (x86 and big-endian), in `yg_run.sh`.
+- `so_client_switch_provider`: the matchmaking for the next search changes at run time (a search in
+  progress is cancelled; begin_search gives up on cancel_requested). Account kept (`so_client_have_account`).
+- `wii/src/online_switch.c`: Z on Slippi's Online Play screen (main menu kind 8), from mod_menu.c's frame hook;
+  a line in the game's debug text (DevText, id 29) at the bottom; the choice saved to settings.ini.
+- Online status name = "YouGame Online" while YouGame is in use. Launcher sub-lines mention Z.
+- `wii/tools/pc-build`: Docker Hub devkitPPC (`pull_dkp.py`), catnip libogc, the patch re-applied when it changes.
+- Not done: "Both Unranked" (two searches at once: same UDP port, Wii memory) — after hardware tests.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

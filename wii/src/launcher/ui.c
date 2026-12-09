@@ -278,7 +278,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     }
     /* (Wi-Fi plays again, 2026-11-10: no "Needs a wired (LAN) connection" here) */
     if (st->have_account) {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Play online as %s (%s)", st->name,
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Play online as %s (%s) - Z there: YouGame", st->name,
                  st->code);
     } else {
         snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Needs your Slippi account");
@@ -288,8 +288,10 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         char yg[160];
         snprintf(yg, sizeof(yg), "%s/yougame.json", LAUNCHER_SLIPPI);
         snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "%s",
-                 access(yg, F_OK) == 0 ? "Unranked and Direct with Melee Unlocked players (beta)"
-                                       : "Melee Unlocked players (beta): sign in with a code on your first search");
+                 access(yg, F_OK) == 0
+                     ? (st->have_account ? "Melee Unlocked players (beta) - Z in Online Play: Slippi"
+                                         : "Unranked and Direct with Melee Unlocked players (beta)")
+                     : "Melee Unlocked players (beta): sign in with a code on your first search");
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");

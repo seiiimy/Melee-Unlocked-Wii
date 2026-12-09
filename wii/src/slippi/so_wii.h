@@ -34,4 +34,14 @@ typedef struct SoWiiSettings {
 int so_wii_start(const SoWiiSettings* settings);
 const SoWiiSettings* so_wii_settings(void);
 
+/* Slippi or YouGame for the next search, from the Online Play screen
+ * (wii/src/online_switch.c): 0 Slippi, 1 YouGame; -1 when online play is
+ * not running. */
+int so_wii_provider(void);
+/* so_provider.h's SoSwitchResult: 0 switched, 1 already, < 0 refused */
+int so_wii_switch_provider(int provider);
+/* The Online Play screen's line for the service in use ("YouGame Online
+ * Z: Slippi"); after a refused switch, why */
+void so_wii_provider_hint(int refused, char* out, int size);
+
 #endif

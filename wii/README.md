@@ -192,7 +192,14 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   each other's LAN and internet addresses. When no probe gets through (two strict NATs), both
   sides agree to the room relay: the match's datagrams ride the room's connection, slower but
   playable. Room key `mu-any-p2` (Melee Unlocked's vanilla key).
-- **Not yet:** Ranked, Teams and federated matchmaking.
+- **Z on Online Play: Slippi or YouGame**, as in Melee Unlocked. On Slippi's Online Play
+  screen a line at the bottom says which service the next search uses ("YouGame Online
+  Z: Slippi"); Z switches it, cancelling a search in progress. Not during a match, and not to
+  Slippi without its account (`user.json`): the line says why for a moment. The choice is kept
+  (`provider` in `settings.ini`), so the launcher opens on it next time. Both services use the
+  same screens and netplay; the Online Play name shows "YouGame Online" for YouGame.
+- **Not yet:** Ranked, Teams, federated matchmaking, and Melee Unlocked's "Both Unranked"
+  (searching both services at once).
 - **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
   `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
   whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`).

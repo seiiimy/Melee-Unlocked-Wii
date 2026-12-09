@@ -30,9 +30,9 @@ SoSwitchResult so_provider_check(int off, int in_match, int have_account, int fr
 /* "Slippi" or "YouGame" */
 const char *so_provider_name(int provider);
 
-/* The line the Online Play screen shows for the service in use, with the
- * key that changes it: "YouGame Online   Z: Slippi". Without a Slippi
- * account, YouGame's line says why Z does nothing. */
+/* The line the Online Play screen shows: the service in use, its modes and
+ * the key that changes it ("YouGame: Unranked, Direct   Z: Slippi").
+ * Without a Slippi account, YouGame's line says what Slippi needs. */
 void so_provider_hint(int provider, int have_account, char *out, int size);
 
 /* The line after a refused switch (SO_SWITCH_NO_ACCOUNT, SO_SWITCH_BUSY) */

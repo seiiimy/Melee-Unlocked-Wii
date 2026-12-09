@@ -21,14 +21,19 @@ const char *so_provider_name(int provider)
 	return provider == SO_PROVIDER_YOUGAME_ID ? "YouGame" : "Slippi";
 }
 
+/* The modes the Wii plays with each service (the Online Play screen shows
+ * Unranked and Direct; the boot codes lock Ranked, Teams and Party: see
+ * so_client_find_match) */
+#define SO_PROVIDER_MODES "Unranked, Direct"
+
 void so_provider_hint(int provider, int have_account, char *out, int size)
 {
 	if (size <= 0)
 		return;
 	if (provider == SO_PROVIDER_YOUGAME_ID && !have_account)
-		snprintf(out, (size_t)size, "YouGame Online   (Slippi: copy user.json)");
+		snprintf(out, (size_t)size, "YouGame: " SO_PROVIDER_MODES "  (Slippi: user.json)");
 	else
-		snprintf(out, (size_t)size, "%s Online   Z: %s", so_provider_name(provider),
+		snprintf(out, (size_t)size, "%s: " SO_PROVIDER_MODES "   Z: %s", so_provider_name(provider),
 			so_provider_name(!provider));
 }
 

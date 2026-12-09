@@ -54,6 +54,7 @@ OsdText* DevText_Create(char id, int x, int y, int w, int h, void* buf);
 void* DevText_GetGObj(void);
 void DevText_Show(void* gobj, OsdText* text);
 void DevText_HideCursor(OsdText* text);
+void DevText_80302AC0(OsdText* text); /* no wrapping */
 void DevText_ShowBackground(OsdText* text);
 void DevText_HideBackground(OsdText* text);
 void DevText_ShowText(OsdText* text);
@@ -75,9 +76,9 @@ void lbAudioAx_80024030(int sound); /* 0 back, 1 forward, 2 move */
 /* ---- the line ------------------------------------------------------------ */
 
 #define OSD_ID 29 /* (the game's own debug texts use ids below 10) */
-#define OSD_W 46
+#define OSD_W 50 /* > the longest line (so_provider.c: 46): a full line wraps, and one line wrapped is erased */
 #define OSD_H 1
-#define OSD_X 34
+#define OSD_X 22
 #define OSD_Y 458
 #define NOTICE_FRAMES 150 /* a refusal's line, 2.5 s */
 
@@ -116,7 +117,8 @@ static OsdText* text_get(void)
     }
     DevText_Show(gobj, s_text);
     DevText_HideCursor(s_text);
-    DevText_SetScale(s_text, 13.0f, 18.0f);
+    DevText_80302AC0(s_text);
+    DevText_SetScale(s_text, 12.0f, 18.0f); /* 50 x 12 + 22: within 640 */
     s_text->bg_color = (OsdColor) { 0x10, 0x10, 0x18, 0xB0 };
     s_text->text_colors[0] = (OsdColor) { 0xFF, 0xFF, 0xFF, 0xFF };
     s_text->text_colors[1] = (OsdColor) { 0xFF, 0x90, 0x80, 0xFF }; /* a refusal */

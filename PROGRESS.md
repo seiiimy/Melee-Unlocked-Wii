@@ -60,6 +60,15 @@
 - `wii/tools/pc-build`: Docker Hub devkitPPC (`pull_dkp.py`), catnip libogc, the patch re-applied when it changes.
 - Not done: "Both Unranked" (two searches at once: same UDP port, Wii memory) — after hardware tests.
 
+## Round 6 (one Online Play entry)
+- Launcher: "Slippi Online" + "YouGame Online" → one "Online Play" ("YouGame + Slippi together: Unranked, Direct
+  (Z switches)"), shown without a Slippi account; opens on the last service, YouGame when user.json is missing
+  (launcher.c no longer stops there). Game info's line said Teams (locked): fixed.
+- Online Play's line names the modes: "YouGame: Unranked, Direct   Z: Slippi".
+- Modes checked against Melee Unlocked (mu_online_menu.h): MU YouGame = Ranked, Unranked, Doubles, Friends,
+  Squad, Tournament (through the YouGame app link: ranked sets/mpRank, lobbies, Doubles rules); MU Slippi =
+  Direct, Unranked, Teams, Party. Wii = Unranked + Direct on both (README "Modes").
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

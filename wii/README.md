@@ -179,8 +179,10 @@ starting at 2 and kept from then on. More settings, by hand, in
 
 ## YouGame Online (beta)
 
-**YouGame Online** in the launcher plays Unranked and Direct against Melee Unlocked players on
-PC (and other Wiis) through YouGame's matchmaking, beside Slippi Online, which is unchanged. The
+**Online Play** in the launcher is one entry for both services, as in Melee Unlocked: YouGame's
+matchmaking (Unranked and Direct against Melee Unlocked players on PC and other Wiis) and Slippi's
+(unchanged), Z on the Online Play screen switching between them. It opens on the service last used;
+without a Slippi account (`user.json`) on YouGame. The
 match itself is Slippi's netplay with rollback and the automatic input delay, over the Wii's own
 UDP (LAN adapter or Wi-Fi): no PC in between.
 
@@ -198,8 +200,14 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   Slippi without its account (`user.json`): the line says why for a moment. The choice is kept
   (`provider` in `settings.ini`), so the launcher opens on it next time. Both services use the
   same screens and netplay; the Online Play name shows "YouGame Online" for YouGame.
-- **Not yet:** Ranked, Teams, federated matchmaking, and Melee Unlocked's "Both Unranked"
-  (searching both services at once).
+- **Modes, compared with Melee Unlocked** (its online menu: YouGame Ranked, Unranked, Doubles,
+  Friends, Squad Strike, Tournament; Slippi Direct, Unranked, Teams, Party): the Wii plays
+  Unranked and Direct with both. YouGame's other modes go through Melee Unlocked's YouGame app
+  link (ranked sets and reporting, 4-player lobbies, Doubles rules), which a copy without the app
+  (`links:false`) cannot use until YouGame offers them to it; Slippi's Ranked is Slippi's
+  protected mode, and Teams and Party (3-4 players) are untested on the Wii. The boot codes lock
+  those rows; `so_client_find_match` refuses them. Melee Unlocked's "Both Unranked" (both
+  searches at once) is not done either.
 - **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
   `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
   whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`).

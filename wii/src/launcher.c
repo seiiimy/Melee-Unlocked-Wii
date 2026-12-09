@@ -246,10 +246,11 @@ void melee_wii_launch(void)
         snprintf(so.nickname, sizeof(so.nickname), "Wii");
     }
     if (so.online && so.provider == 0 && launcher_slippi_folder() < 0) {
-        melee_wii_fatal("Slippi Online needs your Slippi account: copy user.json from\n"
-                        "Slippi Launcher into %s.", LAUNCHER_SLIPPI);
+        /* (user.json gone since Slippi was last used: Online Play opens on
+         * YouGame, which signs in by itself; Z says what Slippi needs) */
+        so.provider = 1;
     }
-    WL_LOG_I("launcher", "starting %s", !so.online ? "Melee" : so.provider ? "YouGame Online" : "Slippi Online");
+    WL_LOG_I("launcher", "starting %s", !so.online ? "Melee" : so.provider ? "Online Play (YouGame)" : "Online Play (Slippi)");
     /* (the screen was skipped: before Slippi Online's start, as the screen
      * does it. Its reading takes a few MB of MEM2 for a moment; taken after
      * Slippi's own they left a hole below what stays, and with console

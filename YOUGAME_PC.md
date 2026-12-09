@@ -41,7 +41,7 @@ Cuando el parche cambia, `build.sh` lo vuelve a aplicar solo. Resultado en `youg
    `yougame_site=https://staging.yougame.co`
 4. **YouGame Online** > Online Play > Unranked. La primera vez sale un código en el cuadro de error:
    ábrelo en el celular, apruébalo y vuelve a buscar.
-5. **Z en Online Play** cambia entre YouGame y Slippi (como en Melee Unlocked): la línea de abajo dice
+5. En el lanzador hay una sola entrada, **Online Play** (YouGame + Slippi juntos). **Z en Online Play** cambia entre YouGame y Slippi (como en Melee Unlocked): la línea de abajo dice
    cuál se usa ("YouGame Online   Z: Slippi"). Sin `user.json` no pasa a Slippi; durante una partida, no cambia.
    La elección queda guardada para la próxima vez.
 6. Pruebas: Wii (Wi-Fi) ↔ PC con Melee Unlocked; Wii (cable LAN) ↔ PC; Wii ↔ Wii. 3 partidas cada una.

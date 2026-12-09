@@ -32,12 +32,13 @@ int main(void)
 	CHECK(so_provider_check(0, 1, 0, S, S) == SO_SWITCH_SAME);	/* Z twice in a match: nothing */
 
 	so_provider_hint(Y, 1, line, sizeof(line));
-	CHECK(strcmp(line, "YouGame Online   Z: Slippi") == 0);
+	CHECK(strcmp(line, "YouGame: Unranked, Direct   Z: Slippi") == 0);
 	so_provider_hint(S, 1, line, sizeof(line));
-	CHECK(strcmp(line, "Slippi Online   Z: YouGame") == 0);
+	CHECK(strcmp(line, "Slippi: Unranked, Direct   Z: YouGame") == 0);
+	CHECK(strlen(line) <= 46);
 	so_provider_hint(Y, 0, line, sizeof(line));
 	CHECK(strstr(line, "user.json") != NULL);
-	/* the screen's line is 46 characters (online_switch.c's OSD_W) */
+	/* the screen's line fits in 46 characters (online_switch.c's OSD_W is wider) */
 	CHECK(strlen(line) <= 46);
 	CHECK(strlen(so_provider_refusal(SO_SWITCH_NO_ACCOUNT)) <= 46);
 	CHECK(strlen(so_provider_refusal(SO_SWITCH_BUSY)) <= 46);

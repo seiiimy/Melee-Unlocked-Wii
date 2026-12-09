@@ -182,7 +182,7 @@ static void background(const char* title_right)
     int x = left();
     gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
     gfx_text(&font_title, x + 40, 28, WHITE, "Super Smash Bros. Melee");
-    gfx_text(&font_small, x + 42, 70, GREY, "for the Wii  \xC2\xB7  Slippi Online  \xC2\xB7  " MELEE_WII_VERSION);
+    gfx_text(&font_small, x + 42, 70, GREY, "for the Wii  \xC2\xB7  YouGame + Slippi Online  \xC2\xB7  " MELEE_WII_VERSION);
     if (title_right != NULL) {
         int w = gfx_text_width(&font_body_bold, title_right);
         gfx_text(&font_body_bold, x + 600 - w, 40, GOLD, title_right);
@@ -238,7 +238,7 @@ static int pointed_row(int top, int pitch, int h, int count, int x_from, int x_t
 
 /* ---- the main screen ----------------------------------------------------- */
 
-enum { ITEM_MELEE, ITEM_ONLINE, ITEM_YOUGAME, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
+enum { ITEM_MELEE, ITEM_ONLINE, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
 
 /* The modded images found (20XX), the one picked, and the main screen's
  * items (the mod's only when there is one) */
@@ -256,14 +256,14 @@ static int items_compact(void)
 
 static int item_pitch(void)
 {
-    /* eight (a mod image and YouGame Online): 33, the last row ending at 376, above the status lines (384) */
+    /* eight rows: 33, the last row ending at 376, above the status lines (384) */
     return s_item_count > 7 ? 33 : items_compact() ? 38 : s_item_count > 5 ? 44 : 52;
 }
 
 static void draw_main(int focus_index, const SlippiStatus* st)
 {
     static const char* const titles[ITEM_COUNT] = {
-        "Melee", "Slippi Online", "YouGame Online", "20XX", "Settings", "Game info", "Check for updates",
+        "Melee", "Online Play", "20XX", "Settings", "Game info", "Check for updates",
         "Exit to the Homebrew Channel",
     };
     char sub[ITEM_COUNT][120];
@@ -277,21 +277,13 @@ static void draw_main(int focus_index, const SlippiStatus* st)
                  m->title, m->path);
     }
     /* (Wi-Fi plays again, 2026-11-10: no "Needs a wired (LAN) connection" here) */
+    /* One entry for both services (as Melee Unlocked's online menu): YouGame's
+     * matchmaking and Slippi's, Z on the Online Play screen switches
+     * (online_switch.c). YouGame signs in by itself; Slippi needs user.json. */
     if (st->have_account) {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Play online as %s (%s) - Z there: YouGame", st->name,
-                 st->code);
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame + Slippi together: Unranked, Direct (Z switches)");
     } else {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "Needs your Slippi account");
-    }
-    {
-        /* signed in once: slippi/so_ygws.c keeps it in <slippi>/yougame.json */
-        char yg[160];
-        snprintf(yg, sizeof(yg), "%s/yougame.json", LAUNCHER_SLIPPI);
-        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "%s",
-                 access(yg, F_OK) == 0
-                     ? (st->have_account ? "Melee Unlocked players (beta) - Z in Online Play: Slippi"
-                                         : "Unranked and Direct with Melee Unlocked players (beta)")
-                     : "Melee Unlocked players (beta): sign in with a code on your first search");
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame + Slippi: Unranked, Direct (Slippi needs user.json)");
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
@@ -305,7 +297,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         const char* title = i == ITEM_MOD && !s_mods[s_mod_pick].is_20xx ? "Modded Melee" : titles[i];
         int focused = n == focus_index;
         unsigned int title_color = focused            ? DARK
-                                   : i == ITEM_ONLINE || i == ITEM_YOUGAME ? GREEN
+                                   : i == ITEM_ONLINE ? GREEN
                                    : i == ITEM_MOD    ? GOLD
                                                       : WHITE;
         unsigned int sub_color = focused ? 0x3A3018 : GREY;
@@ -820,7 +812,7 @@ static void game_info(void)
         gfx_text(&font_small, x + 60, 310, GREY, "Connection");
         gfx_text(&font_small, x + 200, 310, WHITE, s_link >= 0 ? so_link_name(s_link) : "...");
         gfx_text(&font_small, x + 60, 350, GREY,
-                 "Slippi Online: Unranked, Direct and Teams against Slippi on PC.");
+                 "Online Play: Unranked and Direct, YouGame (Melee Unlocked) or Slippi.");
         gfx_text(&font_small, x + 60, 372, GREY,
                  "Unofficial: not made or supported by Project Slippi or Nintendo.");
         footer("A  check the disc image      B  back");
@@ -900,8 +892,7 @@ static int item_shown(int i, const SlippiStatus* st)
 {
     switch (i) {
     case ITEM_ONLINE:
-        return s_disc_state == 0 && st->have_account && st->have_codeset && !st->missing_shipped;
-    case ITEM_YOUGAME:
+        /* YouGame needs no Slippi account: the entry is there with the codeset */
         return s_disc_state == 0 && st->have_codeset && !st->missing_shipped;
     case ITEM_MOD:
         return s_mod_count > 0; /* a mod (20XX) image */
@@ -925,9 +916,12 @@ int launcher_ui(LauncherSettings* s)
     }
     /* the item the cursor starts on (the last choice); the visible item list is
      * rebuilt from the prerequisites every frame in the loop below */
-    int focus_item = s->mode == LAUNCH_ONLINE ? (s->provider ? ITEM_YOUGAME : ITEM_ONLINE)
-                     : s->mode == LAUNCH_MOD  ? ITEM_MOD
-                                              : ITEM_MELEE;
+    int focus_item = s->mode == LAUNCH_ONLINE ? ITEM_ONLINE : s->mode == LAUNCH_MOD ? ITEM_MOD : ITEM_MELEE;
+    /* Online Play opens on the service last used (Z keeps it, settings.ini's
+     * provider); Slippi's without its account is YouGame's */
+    if (s->provider == 0 && launcher_slippi_folder() < 0) {
+        s->provider = 1;
+    }
     s_item_count = 0;
     int skip = s->skip && s_disc_state == 0 && !b_held();
     if (skip && s->mode == LAUNCH_MOD) {
@@ -952,7 +946,7 @@ int launcher_ui(LauncherSettings* s)
     gfx_init();
     input_init();
     if (skip && online_ready_for(s->provider) == 0) {
-        draw_progress(s->provider ? "Starting YouGame Online" : "Starting Slippi Online", " ", 0, 0);
+        draw_progress(s->provider ? "Starting Online Play (YouGame)" : "Starting Online Play (Slippi)", " ", 0, 0);
         gfx_shutdown();
         input_hand_over();
         return -1;
@@ -1011,10 +1005,12 @@ int launcher_ui(LauncherSettings* s)
                 s->mode = LAUNCH_MELEE;
                 break;
             }
-            if (item == ITEM_ONLINE || item == ITEM_YOUGAME) {
-                if (online_ready_for(item == ITEM_YOUGAME) == 0) {
+            if (item == ITEM_ONLINE) {
+                if (s->provider == 0 && launcher_slippi_folder() < 0) {
+                    s->provider = 1; /* no Slippi account: YouGame first */
+                }
+                if (online_ready_for(s->provider) == 0) {
                     s->mode = LAUNCH_ONLINE;
-                    s->provider = item == ITEM_YOUGAME;
                     break;
                 }
                 slippi_status(&st);
@@ -1052,7 +1048,7 @@ int launcher_ui(LauncherSettings* s)
         draw_main(focus, &st);
         present();
     }
-    draw_progress(s->mode == LAUNCH_ONLINE ? (s->provider ? "Starting YouGame Online" : "Starting Slippi Online")
+    draw_progress(s->mode == LAUNCH_ONLINE ? (s->provider ? "Starting Online Play (YouGame)" : "Starting Online Play (Slippi)")
                   : s->mode == LAUNCH_MOD ? "Starting 20XX" : "Starting Melee", " ", 0, 0);
     /* a Check for updates still running done first: it brings the network
      * up, which the online client does too */

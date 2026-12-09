@@ -19,33 +19,41 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q && apt-get install -y -q git python3 python3-pip ninja-build cmake make wget curl ca-certificates \
   build-essential bzip2 xz-utils zip unzip pkg-config || fail "apt-get"
 
+# devkitPPC + libogc 3.1.0 ya listos en $DKP: pasos 2 y 3 saltados (LIMPIAR.bat borra /opt/devkitpro)
+if [ -x "$DKP/devkitPPC/bin/powerpc-eabi-gcc" ] && grep -q '_V_MINOR_\s*1' "$DKP/libogc/include/ogc/libversion.h" 2>/dev/null &&
+   grep -q '_V_MAJOR_\s*3' "$DKP/libogc/include/ogc/libversion.h"; then
+  status "2-3/7 devkitPPC y libogc 3.1.0 ya listos ($DKP)"
+  export DEVKITPRO=$DKP DEVKITPPC=$DKP/devkitPPC
+else
 status "2/7 devkitPro (imagen oficial devkitpro/devkitppc de Docker Hub)"
-D=/opt/devkitpro
-if [ ! -x "$D/devkitPPC/bin/powerpc-eabi-gcc" ] || [ ! -d "$D/libogc" ]; then
-  python3 "$HERE/pull_dkp.py" devkitpro/devkitppc latest / || fail "bajar imagen devkitppc"
+  D=/opt/devkitpro
+  if [ ! -x "$D/devkitPPC/bin/powerpc-eabi-gcc" ] || [ ! -d "$D/libogc" ]; then
+    python3 "$HERE/pull_dkp.py" devkitpro/devkitppc latest / || fail "bajar imagen devkitppc"
+  fi
+  "$D/devkitPPC/bin/powerpc-eabi-gcc" --version | head -1 || fail "devkitPPC no funciona"
+  ls "$D"/libogc/lib/wii/libfat.a "$D"/portlibs/ppc/lib/libfat.a 2>/dev/null | grep . || echo "(aviso: no veo libfat.a)"
+  if [ ! -f "$D/portlibs/ppc/lib/libz.a" ]; then
+    echo "zlib para PPC no viene en la imagen: compilando desde GitHub"
+    rm -rf /root/zlib && git clone -q --depth 1 --branch v1.3.1 https://github.com/madler/zlib /root/zlib || fail "clonar zlib"
+    (cd /root/zlib && CHOST=powerpc-eabi CC=$D/devkitPPC/bin/powerpc-eabi-gcc AR=$D/devkitPPC/bin/powerpc-eabi-ar \
+       RANLIB=$D/devkitPPC/bin/powerpc-eabi-ranlib CFLAGS="-O2 -mcpu=750 -meabi -mhard-float" \
+       ./configure --static --prefix=$D/portlibs/ppc && make -j"$(nproc)" libz.a && make install) || fail "compilar zlib PPC"
+  fi
+  export DEVKITPRO=$D DEVKITPPC=$D/devkitPPC
+  
+  status "3/7 libogc 3.1.0 (la que exige el port) en $DKP"
+  if ! grep -q '_V_MINOR_\s*1' "$DKP/libogc/include/ogc/libversion.h" 2>/dev/null || ! grep -q '_V_MAJOR_\s*3' "$DKP/libogc/include/ogc/libversion.h"; then
+    rm -rf "$DKP" && cp -a /opt/devkitpro "$DKP" || fail "copiar devkitpro"
+    rm -rf /root/libogc && git clone -q --depth 1 --branch v3.1.0 https://github.com/devkitPro/libogc /root/libogc || fail "clonar libogc"
+    CAT="$(command -v catnip || ls $DKP/tools/bin/catnip 2>/dev/null | head -1)"
+    [ -n "$CAT" ] || { find $DKP -maxdepth 3 -iname '*catnip*'; fail "no encuentro catnip en devkitPro"; }
+    (cd /root/libogc && export DEVKITPRO=$DKP DEVKITPPC=$DKP/devkitPPC LIBOGC_VER=v3.1.0 \
+       PATH=$DKP/tools/bin:$DKP/devkitPPC/bin:$PATH && \
+     "$CAT" && "$CAT" install) || fail "compilar libogc 3.1.0 (catnip)"
+  fi
+  grep -E '_V_(MAJOR|MINOR|PATCH)_' "$DKP/libogc/include/ogc/libversion.h"
+  
 fi
-"$D/devkitPPC/bin/powerpc-eabi-gcc" --version | head -1 || fail "devkitPPC no funciona"
-ls "$D"/libogc/lib/wii/libfat.a "$D"/portlibs/ppc/lib/libfat.a 2>/dev/null | grep . || echo "(aviso: no veo libfat.a)"
-if [ ! -f "$D/portlibs/ppc/lib/libz.a" ]; then
-  echo "zlib para PPC no viene en la imagen: compilando desde GitHub"
-  rm -rf /root/zlib && git clone -q --depth 1 --branch v1.3.1 https://github.com/madler/zlib /root/zlib || fail "clonar zlib"
-  (cd /root/zlib && CHOST=powerpc-eabi CC=$D/devkitPPC/bin/powerpc-eabi-gcc AR=$D/devkitPPC/bin/powerpc-eabi-ar \
-     RANLIB=$D/devkitPPC/bin/powerpc-eabi-ranlib CFLAGS="-O2 -mcpu=750 -meabi -mhard-float" \
-     ./configure --static --prefix=$D/portlibs/ppc && make -j"$(nproc)" libz.a && make install) || fail "compilar zlib PPC"
-fi
-export DEVKITPRO=$D DEVKITPPC=$D/devkitPPC
-
-status "3/7 libogc 3.1.0 (la que exige el port) en $DKP"
-if ! grep -q '_V_MINOR_\s*1' "$DKP/libogc/include/ogc/libversion.h" 2>/dev/null || ! grep -q '_V_MAJOR_\s*3' "$DKP/libogc/include/ogc/libversion.h"; then
-  rm -rf "$DKP" && cp -a /opt/devkitpro "$DKP" || fail "copiar devkitpro"
-  rm -rf /root/libogc && git clone -q --depth 1 --branch v3.1.0 https://github.com/devkitPro/libogc /root/libogc || fail "clonar libogc"
-  CAT="$(command -v catnip || ls $DKP/tools/bin/catnip 2>/dev/null | head -1)"
-  [ -n "$CAT" ] || { find $DKP -maxdepth 3 -iname '*catnip*'; fail "no encuentro catnip en devkitPro"; }
-  (cd /root/libogc && export DEVKITPRO=$DKP DEVKITPPC=$DKP/devkitPPC LIBOGC_VER=v3.1.0 \
-     PATH=$DKP/tools/bin:$DKP/devkitPPC/bin:$PATH && \
-   "$CAT" && "$CAT" install) || fail "compilar libogc 3.1.0 (catnip)"
-fi
-grep -E '_V_(MAJOR|MINOR|PATCH)_' "$DKP/libogc/include/ogc/libversion.h"
 
 status "4/7 melee-wii + parche YouGame"
 if [ ! -d "$W/.git" ]; then

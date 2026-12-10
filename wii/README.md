@@ -180,20 +180,36 @@ starting at 2 and kept from then on. More settings, by hand, in
 ## YouGame Online (beta)
 
 **Online Play** in the launcher is one entry for both services, as in Melee Unlocked: YouGame's
-matchmaking (Unranked and Direct against Melee Unlocked players on PC and other Wiis) and Slippi's
+matchmaking (Ranked, Unranked and Direct against Melee Unlocked players on PC and other Wiis) and Slippi's
 (unchanged), Z on the Online Play screen switching between them. It opens on the service last used;
 without a Slippi account (`user.json`) on YouGame. The
 match itself is Slippi's netplay with rollback and the automatic input delay, over the Wii's own
 UDP (LAN adapter or Wi-Fi): no PC in between.
 
-- **Sign-in:** the first search shows a code on the character select screen ("YouGame: go to ...
-  and enter ..."). Approve it on a phone or PC, then search again. The sign-in is kept in
-  `/apps/melee/slippi/yougame.json`: keep it private. No Slippi account is needed.
+- **Sign-in:** **YouGame account** in the launcher shows a code on the TV ("go to ... and enter
+  ..."); approve it on a phone or PC. The launcher's status lines then name the account. Without
+  it, the first search shows the same code on the character select screen. The sign-in is kept in
+  `/apps/melee/slippi/yougame.json` with the account's name: keep it private. No Slippi account is
+  needed.
+- **This copy to YouGame:** YouGame names no build for a Wii program, so the Wii asks as Melee
+  Unlocked's self-started copies do and plays as the live Melee Unlocked release standing in for it
+  (`"by": "listing"`, its version as `copy_version`), in that release's pool. Nothing needs
+  listing, and each Melee Unlocked release is followed without a Wii update.
 - **How it connects** (as Melee Unlocked does for a copy without YouGame's links helper): STUN,
   the YouGame ticket and queue, the match's room, then both sides punch through with probes to
   each other's LAN and internet addresses. When no probe gets through (two strict NATs), both
   sides agree to the room relay: the match's datagrams ride the room's connection, slower but
-  playable. Room key `mu-any-p2` (Melee Unlocked's vanilla key).
+  playable. Room keys as Melee Unlocked's releases make them (Squad Strike builds: `-sq`):
+  `mu-any-p2-sq` (Unranked, Direct), `mu-any-p2-rb58b00f4-sq` (Ranked).
+- **Ranked:** YouGame's Ranked row plays a best-of-3 set on Unranked's screens, as Melee
+  Unlocked's Ranked v1 (`so_yg_ranked.c`, its Set translated): each game's start and result go to
+  the room, the room settles a game when both report the same, and the set's result and rating
+  come from YouGame ("Set won - 2:1, rating 1000 -> 1016" in the error box after it). Leaving a
+  set before its end concedes it. Ranked Doubles is not on the Wii yet.
+- **Melee Unlocked's chat and DEV tag:** the Wii sends Melee Unlocked's build message in a YouGame
+  match (with Ranked's rules digest, which Melee Unlocked requires), so a Melee Unlocked player's
+  typed lines reach it and show in Slippi's chat box. Quick chat from the Wii reaches them as
+  Slippi's. The developers' accounts show "DEV" before their name. Voice is not on the Wii yet.
 - **Z on Online Play: Slippi or YouGame**, as in Melee Unlocked. On Slippi's Online Play
   screen a line at the bottom says which service the next search uses ("YouGame Online
   Z: Slippi"); Z switches it, cancelling a search in progress. Not during a match, and not to
@@ -205,17 +221,14 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   account. The two searches take turns on the console's one UDP socket (`so_dual.c`).
 - **Modes, compared with Melee Unlocked** (its online menu: YouGame Ranked, Unranked, Doubles,
   Friends, Squad Strike, Tournament; Slippi Direct, Unranked, Teams, Party): the Wii plays
-  Unranked and Direct with both. YouGame's other modes go through Melee Unlocked's YouGame app
-  link (ranked sets and reporting, 4-player lobbies, Doubles rules), which a copy without the app
-  (`links:false`) cannot use until YouGame offers them to it; Slippi's Ranked is Slippi's
-  protected mode, and Teams and Party (3-4 players) are untested on the Wii. The boot codes lock
-  those rows; `so_client_find_match` refuses them. Melee Unlocked's "Both Unranked" (both
-  searches at once) is not done either.
+  YouGame Ranked, Unranked and Direct, and Slippi's Unranked and Direct. YouGame's 4-player modes
+  (Doubles, Friends lobbies, Squad Strike) are not on the Wii yet; Slippi's Ranked is Slippi's
+  protected mode, and Teams and Party (3-4 players) are untested on the Wii.
 - **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
   `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
-  whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`).
-- YouGame must list this build (its `boot.dol` SHA-256) for the game: until it does, a search
-  says "YouGame doesn't recognise this copy".
+  whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`),
+  `yougame_system=` (the system named for the stand-in build; default `linux-x64`). Tests only:
+  `yougame_guest=1` (no sign-in) and `yougame_compat=` (a room key of the test's own).
 
 ## 20XX
 

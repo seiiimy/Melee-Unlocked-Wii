@@ -20,7 +20,7 @@ servers), **Wii** (a real console). No live match and no real-Wii test has been 
 | 1 Slippi kept | Slippi path untouched when Slippi is chosen (provider 0); Ranked stays locked | code review; no live Slippi match yet |
 | 2 YouGame networking | Sign-in by link code, ticket, queue, room, STUN, UDP punch, relay, reconnect (`so_ygws.c`, `so_yg.c`) | host (x86 + big-endian qemu); **live**: yougame.co answered with a sign-in code from Dolphin |
 | 3 YouGame Unranked | Implemented; plays through Slippi's netplay | host only. **Blocked**: YouGame does not recognise the Wii build yet |
-| 4 Unified Unranked | Z between pages and Unranked's slider (YouGame / Slippi) done; **Both** not done | host (`yg_provider_test`), Dolphin |
+| 4 Unified Unranked | Z between pages; Unranked's slider YouGame / **Both** / Slippi. Both: `so_dual.c` takes turns on the one UDP socket (Slippi's STUN, YouGame's STUN, both queues), the first match wins and the other search is stopped (YouGame's pairing stops Slippi before its punch) | host (`yg_provider_test`, `yg_dual_test`, x86 + big-endian); slider and pages in Dolphin; **Both not run in Dolphin or live yet** |
 | 5 YouGame Ranked | Not implemented; scoped below | — |
 | 6 Wii optimisation | Upstream optimisations kept; nothing profiled for YouGame yet | — |
 | 7 UI | One "Online Play" entry; YouGame / Slippi pages with Melee Unlocked's labels; account and connection lines in the launcher | Dolphin |

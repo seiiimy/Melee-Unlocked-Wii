@@ -493,3 +493,8 @@ const SoMatchResult *so_yg_result(void)
 {
 	return ygp ? &yg.result : NULL;
 }
+
+int so_yg_phase(void)
+{
+	return yg.phase;
+}

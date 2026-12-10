@@ -223,7 +223,8 @@ static const u8* row_art(int page, int unranked, int row)
 {
     switch (row) {
     case ROW_RANKED: return ART_YG_RANKED;
-    case ROW_UNRANKED: return unranked ? ART_YG_UNRANKED : ART_SLP_UNRANKED;
+    case ROW_UNRANKED:
+        return unranked == 2 ? ART_BOTH_UNRANKED : unranked ? ART_YG_UNRANKED : ART_SLP_UNRANKED;
     case ROW_DIRECT: return page ? ART_YG_FRIENDS : ART_SLP_DIRECT;
     case ROW_TEAMS: return page ? ART_YG_DOUBLES : ART_SLP_TEAMS;
     default: return page ? ART_YG_SQUAD : ART_SLP_PARTY;
@@ -291,7 +292,7 @@ static char s_notice_text[OSD_W + 1];
 static void draw(OsdText* text, int page, int unranked)
 {
     char line[OSD_W + 1];
-    int key = s_notice > 0 ? 100 : page * 10 + unranked + (MAIN_MENU_HOVERED == ROW_UNRANKED ? 2 : 0);
+    int key = s_notice > 0 ? 1000 : page * 100 + unranked * 10 + (MAIN_MENU_HOVERED == ROW_UNRANKED ? 1 : 0);
     int n;
     if (key == s_shown) {
         return;
@@ -300,8 +301,8 @@ static void draw(OsdText* text, int page, int unranked)
     if (s_notice > 0) {
         snprintf(line, sizeof(line), "%s", s_notice_text);
     } else if (MAIN_MENU_HOVERED == ROW_UNRANKED) {
-        snprintf(line, sizeof(line), "Z: %s    < >: %s Unranked", page ? "Slippi" : "YouGame",
-                 unranked ? "Slippi" : "YouGame");
+        /* the slider's other values, as Melee Unlocked's order: YouGame | Both | Slippi */
+        snprintf(line, sizeof(line), "Z: %s    < >: YouGame | Both | Slippi", page ? "Slippi" : "YouGame");
     } else {
         snprintf(line, sizeof(line), "Z: %s", page ? "Slippi" : "YouGame");
     }
@@ -380,10 +381,15 @@ void melee_wii_online_switch_frame(void)
     } else if (MAIN_MENU_HOVERED == ROW_UNRANKED && (pressed & (PAD_LEFT | PAD_RIGHT | PAD_L | PAD_R |
                                                                 STICK_LEFT | STICK_RIGHT)) != 0)
     {
-        int res = so_wii_set_unranked(!unranked);
+        /* YouGame | Both | Slippi, round from either end (as Melee Unlocked's slider) */
+        static const int ORDER[3] = { 1, 2, 0 };
+        int at = unranked == 1 ? 0 : unranked == 2 ? 1 : 2;
+        int right = (pressed & (PAD_RIGHT | PAD_R | STICK_RIGHT)) != 0;
+        int to = ORDER[(at + (right ? 1 : 2)) % 3];
+        int res = so_wii_set_unranked(to);
         if (res == 0) {
             lbAudioAx_80024030(2);
-            unranked = !unranked;
+            unranked = to;
             s_shown = SHOWN_NONE;
         } else if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));

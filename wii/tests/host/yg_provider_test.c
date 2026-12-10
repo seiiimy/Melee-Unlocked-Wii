@@ -30,6 +30,11 @@ int main(void)
 	CHECK(so_provider_check(1, 0, 1, S, Y) == SO_SWITCH_OFF);
 	CHECK(so_provider_check(0, 0, 1, Y, Y) == SO_SWITCH_SAME);
 	CHECK(so_provider_check(0, 1, 0, S, S) == SO_SWITCH_SAME);	/* Z twice in a match: nothing */
+	/* Unranked's slider: Both needs Slippi's account too */
+	CHECK(so_provider_check(0, 0, 1, Y, SO_PROVIDER_BOTH_ID) == SO_SWITCH_OK);
+	CHECK(so_provider_check(0, 0, 0, Y, SO_PROVIDER_BOTH_ID) == SO_SWITCH_NO_ACCOUNT);
+	CHECK(so_provider_check(0, 1, 1, Y, SO_PROVIDER_BOTH_ID) == SO_SWITCH_BUSY);
+	CHECK(strcmp(so_provider_name(SO_PROVIDER_BOTH_ID), "Both") == 0);
 
 	so_provider_hint(Y, 1, line, sizeof(line));
 	CHECK(strcmp(line, "YouGame: Unranked, Direct   Z: Slippi") == 0);

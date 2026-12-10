@@ -19,6 +19,7 @@
 #include "so_util.h"
 #include "so_yg.h"
 #include "so_provider.h"
+#include "so_dual.h"
 #include "string.h"
 #include "enet/enet.h"
 
@@ -72,7 +73,14 @@ static u8 s_provider;
 static char s_yg_build[64];
 static u8 s_have_account;	/* user.json loaded: Slippi's matchmaking can be used */
 static u8 s_page;	/* the Online Play page (Z): SO_PROVIDER_* */
-static s8 s_unranked = -1;	/* Unranked's slider: SO_PROVIDER_*, or -1 the page's */
+static s8 s_unranked = -1;	/* Unranked's slider: SO_PROVIDER_* (Both too), or -1 the page's */
+/* Both Unranked (so_dual.h): this search is the two services' */
+static u8 s_dual_on;
+static SoDual s_dual;
+static SoMmServers s_dual_servers;
+_Static_assert((int)SO_MM_IDLE == SO_DUAL_MM_IDLE && (int)SO_MM_STUN == SO_DUAL_MM_STUN &&
+	(int)SO_MM_CONNECTING == SO_DUAL_MM_CONNECTING && (int)SO_MM_SEARCHING == SO_DUAL_MM_SEARCHING &&
+	(int)SO_MM_MATCHED == SO_DUAL_MM_MATCHED && (int)SO_MM_ERROR == SO_DUAL_MM_ERROR, "so_dual.h's states");
 
 void so_client_set_provider(int provider, const char *build_path)
 {
@@ -333,6 +341,11 @@ static void begin_search(void)
 		return;
 	}
 	SO_TRACE(SO_THREAD_NET);
+	if (s_dual_on) {
+		s_dual_servers = servers;
+		so_dual_init(&s_dual);
+		so_log("client: Both Unranked: Slippi's search, then YouGame's");
+	}
 	if (yougame() ? so_yg_start(&c.config, &c.search, &servers, c.port) < 0
 		      : so_mm_start(&c.config, &c.user, &c.search, &servers, c.port) < 0) {
 		set_error(yougame() ? so_yg_error() : so_mm_error());
@@ -342,10 +355,65 @@ static void begin_search(void)
 }
 
 /* One step of the state machine; the lock is held. */
+/* Both Unranked: one step of the two searches (so_dual.h's turns on the socket) */
+static void dual_step(void)
+{
+	SoDual *d = &s_dual;
+	if (!d->mm_out)
+		d->mm_state = (int)so_mm_state();
+	if (d->yg_started && !d->yg_out) {
+		d->yg_state = (int)so_yg_state();
+		d->yg_phase = so_yg_phase();
+	}
+	so_dual_step(d);
+	if (d->stop_mm) {
+		so_log("client: Both Unranked: Slippi's search stopped");
+		so_mm_stop();
+	}
+	if (d->stop_yg) {
+		so_log("client: Both Unranked: YouGame's search stopped");
+		so_yg_stop();
+	}
+	if (d->start_yg) {
+		d->yg_started = 1;
+		if (so_yg_start(&c.config, &c.search, &s_dual_servers, c.port) < 0) {
+			so_log("client: Both Unranked: YouGame's search did not start: %s", so_yg_error());
+			d->yg_state = SO_DUAL_MM_ERROR;
+		}
+	}
+	if (d->poll_mm)
+		so_mm_poll();
+	if (d->poll_yg)
+		so_yg_poll();
+	if (d->winner == 0) {
+		so_log("client: Both Unranked: Slippi's match");
+		c.match = *so_mm_result();
+		so_mm_stop();
+		c.config.provider = SO_PROVIDER_SLIPPI;
+	} else if (d->winner == 1) {
+		so_log("client: Both Unranked: YouGame's match");
+		c.match = *so_yg_result();	/* (its room stays open for the match) */
+		c.config.provider = SO_PROVIDER_YOUGAME;
+	} else {
+		if (d->failed)	/* YouGame's first: it may be its sign-in code */
+			set_error(so_yg_error()[0] ? so_yg_error() : so_mm_error());
+		return;
+	}
+	s_dual_on = 0;
+	if (so_np_start(&c.match, c.port, &c.config) < 0)
+		set_error("Failed to start netplay");
+	else
+		set_state(SO_CLIENT_CONNECTING);
+}
+
 static void step(void)
 {
 	switch (c.state) {
 	case SO_CLIENT_SEARCHING:
+		if (s_dual_on) {
+			dual_step();
+			break;
+		}
 		if (yougame()) {
 			/* YouGame: the same result; its room stays open for the match */
 			so_yg_poll();
@@ -708,7 +776,10 @@ void so_client_find_match(const SoSearch *search)
 #endif
 	} else if (c.state != SO_CLIENT_OFF) {
 		/* the service: the page's (Z), or for Unranked its slider's */
-		c.config.provider = search->mode == SO_MODE_UNRANKED && s_unranked >= 0 ? (u8)s_unranked : s_page;
+		s_dual_on = search->mode == SO_MODE_UNRANKED && s_unranked == SO_PROVIDER_BOTH_ID && s_have_account;
+		/* (Both: Slippi's search first, YouGame's from so_dual) */
+		c.config.provider = s_dual_on ? SO_PROVIDER_SLIPPI
+				  : search->mode == SO_MODE_UNRANKED && s_unranked >= 0 ? (u8)s_unranked : s_page;
 		c.search = *search;
 		c.search_requested = 1;
 		c.cancel_requested = 0;

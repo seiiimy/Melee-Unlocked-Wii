@@ -20,6 +20,8 @@ int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServer
 void so_yg_poll(void);
 /* Leaves the search, or the match's room after a match. */
 void so_yg_stop(void);
+/* so_dual.h's SO_DUAL_YG_*: STUN, session (sign-in, queue, room), punch, relay */
+int so_yg_phase(void);
 SoMmState so_yg_state(void);
 const char *so_yg_error(void);
 const SoMatchResult *so_yg_result(void);

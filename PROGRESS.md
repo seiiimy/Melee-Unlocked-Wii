@@ -85,6 +85,17 @@
   blockers, and the Ranked scope from yougame-native/online (mpTicket ranked fields, playerSeat, receipts) and
   Melee Unlocked's yougame_ranked.h (best-of-3 set per room, server-settled).
 
+## Round 9 (Phase 4: Both Unranked)
+- so_dual.{h,c}: the two searches' turns on the port's one UDP socket (so_socket has no handles, each search reads
+  every packet): Slippi's STUN alone, YouGame's STUN alone, then both queues (websockets only); Slippi's match stops
+  YouGame (ticket cancelled, room left); YouGame's pairing stops Slippi before the punch; one failing leaves the
+  other; both failing = the search's error (YouGame's text first: it may be its sign-in code).
+- so_client: Unranked's slider has Both (needs user.json); dual_step drives so_dual; the winner sets the provider
+  used by the rest of the match. so_yg_phase() added.
+- online_switch.c: slider YouGame | Both | Slippi (Melee Unlocked's order, round), "Both Unranked" label from MU.
+- Tests: yg_dual_test.c (6 cases: turns, Slippi wins, YouGame wins, each failing, both failing, same-step), x86 and
+  qemu big-endian; whole host suite passes. Not built on the PC or run in Dolphin yet (the PC's patch is older).
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

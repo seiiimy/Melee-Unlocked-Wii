@@ -11,14 +11,14 @@ SoSwitchResult so_provider_check(int off, int in_match, int have_account, int fr
 		return SO_SWITCH_SAME;
 	if (in_match)
 		return SO_SWITCH_BUSY;
-	if (to == SO_PROVIDER_SLIPPI_ID && !have_account)
+	if ((to == SO_PROVIDER_SLIPPI_ID || to == SO_PROVIDER_BOTH_ID) && !have_account)
 		return SO_SWITCH_NO_ACCOUNT;
 	return SO_SWITCH_OK;
 }
 
 const char *so_provider_name(int provider)
 {
-	return provider == SO_PROVIDER_YOUGAME_ID ? "YouGame" : "Slippi";
+	return provider == SO_PROVIDER_YOUGAME_ID ? "YouGame" : provider == SO_PROVIDER_BOTH_ID ? "Both" : "Slippi";
 }
 
 /* The modes the Wii plays with each service (the Online Play screen shows

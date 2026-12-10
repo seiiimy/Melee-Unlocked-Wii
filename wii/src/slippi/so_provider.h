@@ -11,7 +11,8 @@
 #ifndef SO_PROVIDER_H
 #define SO_PROVIDER_H
 
-enum { SO_PROVIDER_SLIPPI_ID = 0, SO_PROVIDER_YOUGAME_ID = 1 };
+/* (Both: Unranked's slider only, so_dual.h) */
+enum { SO_PROVIDER_SLIPPI_ID = 0, SO_PROVIDER_YOUGAME_ID = 1, SO_PROVIDER_BOTH_ID = 2 };
 
 /* What a switch would do */
 typedef enum {
@@ -27,7 +28,7 @@ typedef enum {
  * account). from, to: SO_PROVIDER_*_ID. */
 SoSwitchResult so_provider_check(int off, int in_match, int have_account, int from, int to);
 
-/* "Slippi" or "YouGame" */
+/* "Slippi", "YouGame" or "Both" */
 const char *so_provider_name(int provider);
 
 /* The line the Online Play screen shows: the service in use, its modes and

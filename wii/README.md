@@ -200,6 +200,9 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   Slippi without its account (`user.json`): the line says why for a moment. The choice is kept
   (`provider` in `settings.ini`), so the launcher opens on it next time. Both services use the
   same screens and netplay; the Online Play name shows "YouGame Online" for YouGame.
+- **Both Unranked**: Unranked's slider (left / right on its row) is YouGame, Both or Slippi, as Melee Unlocked's.
+  Both searches Slippi's and YouGame's queues at once and plays the first match found; it needs the Slippi
+  account. The two searches take turns on the console's one UDP socket (`so_dual.c`).
 - **Modes, compared with Melee Unlocked** (its online menu: YouGame Ranked, Unranked, Doubles,
   Friends, Squad Strike, Tournament; Slippi Direct, Unranked, Teams, Party): the Wii plays
   Unranked and Direct with both. YouGame's other modes go through Melee Unlocked's YouGame app

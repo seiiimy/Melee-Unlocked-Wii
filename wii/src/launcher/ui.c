@@ -14,6 +14,7 @@
 #include "../slippi/so_wii.h"
 #include "files.h"
 #include "update.h"
+#include "yougame.h"
 #include "gfx.h"
 #include "input.h"
 #include "md5.h"
@@ -202,7 +203,7 @@ static void status_line(int y, const char* label, int ok, const char* text)
     int x = left();
     gfx_round_rect(x + 40, y + 6, 10, 10, 5, ok > 0 ? GREEN : ok == 0 ? RED : GOLD, 255);
     gfx_text(&font_small, x + 60, y, GREY, label);
-    text_fit(&font_small, x + 190, y, WHITE, text, 410, 0);
+    text_fit(&font_small, x + 212, y, WHITE, text, 388, 0); /* (after "YouGame account") */
 }
 
 /* The Wii Remote's pointer, over everything; then the frame */
@@ -238,7 +239,11 @@ static int pointed_row(int top, int pitch, int h, int count, int x_from, int x_t
 
 /* ---- the main screen ----------------------------------------------------- */
 
-enum { ITEM_MELEE, ITEM_ONLINE, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
+enum { ITEM_MELEE, ITEM_ONLINE, ITEM_YOUGAME, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
+
+/* the YouGame account this Wii plays as (yougame.json), read again after a sign-in */
+static int s_yg_signed_in;
+static char s_yg_name[48];
 
 /* The modded images found (20XX), the one picked, and the main screen's
  * items (the mod's only when there is one) */
@@ -263,7 +268,7 @@ static int item_pitch(void)
 static void draw_main(int focus_index, const SlippiStatus* st)
 {
     static const char* const titles[ITEM_COUNT] = {
-        "Melee", "Online Play", "20XX", "Settings", "Game info", "Check for updates",
+        "Melee", "Online Play", "YouGame account", "20XX", "Settings", "Game info", "Check for updates",
         "Exit to the Homebrew Channel",
     };
     char sub[ITEM_COUNT][120];
@@ -281,9 +286,14 @@ static void draw_main(int focus_index, const SlippiStatus* st)
      * matchmaking and Slippi's, Z on the Online Play screen switches
      * (online_switch.c). YouGame signs in by itself; Slippi needs user.json. */
     if (st->have_account) {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame + Slippi together: Unranked, Direct (Z switches)");
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame + Slippi together: Ranked, Unranked, Direct (Z switches)");
     } else {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame + Slippi: Unranked, Direct (Slippi needs user.json)");
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame Ranked, Unranked, Direct; Slippi with user.json");
+    }
+    if (s_yg_signed_in) {
+        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Signed in as %s", s_yg_name[0] ? s_yg_name : "a YouGame account");
+    } else {
+        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Sign in with a code on your phone or PC");
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
@@ -320,15 +330,17 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         fit_string(&font_small, s_disc_path, 410 - gfx_text_width(&font_small, line), 1, path, sizeof(path));
         snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s", path);
     }
-    status_line(384, "Disc", s_disc_state == 0 && s_disc_revision == 2 ? 1 : s_disc_state == 0 ? -1 : 0,
+    status_line(380, "Disc", s_disc_state == 0 && s_disc_revision == 2 ? 1 : s_disc_state == 0 ? -1 : 0,
                 s_disc_state == 0 ? line : s_disc_state == -1 ? "none found" : "not Melee (GALE01)");
     if (st->have_account) {
         snprintf(line, sizeof(line), "%s (%s)", st->name, st->code);
     } else {
         snprintf(line, sizeof(line), "none: user.json in /apps/melee/slippi (%s)", melee_wii_drive_name());
     }
-    status_line(404, "Slippi account", st->have_account, line);
-    status_line(424, "Connection", s_link > 0 ? 1 : -1, s_link >= 0 ? so_link_name(s_link) : "...");
+    status_line(396, "Slippi account", st->have_account, line);
+    status_line(412, "YouGame account", s_yg_signed_in,
+                s_yg_signed_in ? (s_yg_name[0] ? s_yg_name : "signed in") : "not signed in: choose YouGame account");
+    status_line(428, "Connection", s_link > 0 ? 1 : -1, s_link >= 0 ? so_link_name(s_link) : "...");
     footer("A  choose      + / X  settings      - / Z  game info      Y  help");
 }
 
@@ -498,6 +510,73 @@ static void check_for_updates(void)
         gfx_shutdown();
         input_shutdown();
         melee_wii_exit();
+    }
+}
+
+/* The main menu's "YouGame account": signed in, A signs in with another
+ * account (B back); not signed in, the sign-in by code at once. The code
+ * stays on the screen until it is approved (the screen then says whose
+ * account it is), it fails, or B. */
+static void yougame_account(void)
+{
+    char text[160], line[96];
+    int last = -1;
+    if (s_yg_signed_in) {
+        snprintf(line, sizeof(line), "Signed in as %s.", s_yg_name[0] ? s_yg_name : "a YouGame account");
+        update_screen("YouGame account", GREEN, line, "A  sign in with another account      B  back", 0, 0);
+        for (;;) {
+            unsigned int in = input_poll();
+            if (in & (IN_B | IN_HOME)) {
+                return;
+            }
+            if (in & (IN_A | IN_START)) {
+                yg_forget();
+                s_yg_signed_in = 0;
+                s_yg_name[0] = '\0';
+                break;
+            }
+            gfx_wait_frame();
+        }
+    }
+    yg_signin_start();
+    for (;;) {
+        int state = yg_signin_poll(text, sizeof(text));
+        unsigned int in = input_poll();
+        if (in & IN_B) {
+            yg_signin_cancel();
+            return;
+        }
+        if (state == YG_DONE) {
+            s_yg_signed_in = yg_account(s_yg_name, sizeof(s_yg_name));
+            snprintf(line, sizeof(line), "This Wii plays as %s.", s_yg_name[0] ? s_yg_name : "your YouGame account");
+            update_outcome("Signed in to YouGame", GREEN, line, "Press A to continue");
+            return;
+        }
+        if (state == YG_FAILED) {
+            update_outcome("YouGame sign-in", RED, text, "Press A to continue");
+            return;
+        }
+        if (state != last || state == YG_CODE) {
+            /* "YouGame: go to <link> and enter <code>": the code on its own line, large */
+            const char* code = state == YG_CODE ? strstr(text, " and enter ") : NULL;
+            if (code != NULL) {
+                char where[96];
+                static const char lead[] = "YouGame: go to ";
+                int skip = strncmp(text, lead, sizeof(lead) - 1) == 0 ? (int) sizeof(lead) - 1 : 0;
+                int n = (int) (code - text) - skip;
+                snprintf(where, sizeof(where), "On your phone or PC go to %.*s", n > 0 ? n : 0, text + skip);
+                gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
+                update_centred(&font_body, 150, WHITE, where);
+                update_centred(&font_body, 182, GREY, "and enter this code:");
+                update_centred(&font_title, 226, GOLD, code + 11);
+                update_centred(&font_small, 320, GREY, "Waiting for you to approve it      B  cancel");
+                gfx_present();
+            } else if (state != last) {
+                update_screen("YouGame account", WHITE, "Connecting to YouGame...", "B  cancel", 0, 0);
+            }
+            last = state;
+        }
+        gfx_wait_frame();
     }
 }
 
@@ -894,6 +973,9 @@ static int item_shown(int i, const SlippiStatus* st)
     case ITEM_ONLINE:
         /* YouGame needs no Slippi account: the entry is there with the codeset */
         return s_disc_state == 0 && st->have_codeset && !st->missing_shipped;
+    case ITEM_YOUGAME:
+        /* with Online Play */
+        return s_disc_state == 0 && st->have_codeset && !st->missing_shipped;
     case ITEM_MOD:
         return s_mod_count > 0; /* a mod (20XX) image */
     default:
@@ -909,6 +991,7 @@ int launcher_ui(LauncherSettings* s)
     s_disc_state = melee_wii_disc_open(s_disc_path, sizeof(s_disc_path), s_disc_id, &s_disc_revision);
     s_mod_count = mods_scan(s_mods, MAX_MODS);
     s_mod_pick = 0;
+    s_yg_signed_in = yg_account(s_yg_name, sizeof(s_yg_name));
     for (int i = 0; i < s_mod_count; i++) {
         if (strcmp(s_mods[i].path, s->mod_path) == 0) {
             s_mod_pick = i;
@@ -1034,6 +1117,10 @@ int launcher_ui(LauncherSettings* s)
                 check_for_updates();
                 continue;
             }
+            if (item == ITEM_YOUGAME) {
+                yougame_account();
+                continue;
+            }
             if (item == ITEM_EXIT) {
                 gfx_shutdown();
                 input_shutdown();
@@ -1053,6 +1140,7 @@ int launcher_ui(LauncherSettings* s)
     /* a Check for updates still running done first: it brings the network
      * up, which the online client does too */
     update_wait(8000);
+    yg_signin_cancel(); /* (a sign-in left unfinished: Online Play asks again) */
     launcher_mod_start(s, mod_progress);
     gfx_shutdown();
     input_hand_over();

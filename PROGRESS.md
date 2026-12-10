@@ -115,6 +115,23 @@
   seen while the PC was in use: to re-test with the PC idle. Once the screen went into character select after Z.
 - On YouGame's page "Slippi Unranked" is right after a left press (the slider is round, YouGame | Both | Slippi).
 
+## Round 11 (menu-pages-wip, from Melee Unlocked's source: sourceport/game/shim/mu_online_pages.inc) — not verified yet
+- Z's cursor pairs now MU's pages_partner: Unranked <-> Unranked, YouGame Ranked <-> Slippi Direct,
+  Friends and Doubles -> Slippi Teams (Teams -> Doubles), Squad Strike <-> Slippi Party (round 10 had Friends <->
+  Slippi Direct).
+- Description box as MU's pages_describe (release build: no UI previews): Friends "Play a friend by code.",
+  Doubles "Play 2v2, alone or with a friend.", Squad Strike "Play with 4 fighters each.", each + "  Z: Slippi";
+  the other rows keep the game's words + the Z; Both Unranked shows "Searching YouGame and Slippi." without the Z;
+  a notice stays until the cursor moves (was 2.5 s). The slider re-describes at once.
+- Unranked's arrows: MU's pages_arrows_* ported: the Rules menu's value arrows (MenMainCursorRl_Top, parts 15 and
+  14, part 13 animated 0-199) parented to the hovered Unranked row's plate group (sixth child), MU's positions
+  (x 7.6384 / 7.8151, scale 0.6). Hidden on other rows, while the panel leaves, and on the old panel at a page turn
+  or a change of screen.
+- Slider keys: d-pad and L / R. MU also takes the stick; kept off here (round 9's phantom stick steps) until a test
+  with the PC idle; -DONLINE_SLIDER_STICK=1 turns it on.
+- Checked: ppc syntax (-Wall -Wextra, both slider settings) and a ppc -O2 object (its undefined game symbols are all
+  global in symbols.txt). Not built on the PC, not seen in Dolphin.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

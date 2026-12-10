@@ -25,9 +25,13 @@
  * - Z: the other page (so_client_switch_provider), the screen rebuilt as the
  *   game's own menus change (mn_80229894, as Melee Unlocked's pages_flip),
  *   from the screen's proc (its gobj found and made the current one).
- * - The description box: the row's own words, then "Z: Slippi" or
- *   "Z: YouGame" (the description's creation, mn_80229A7C, is redirected
- *   here: cmake/Wii.cmake), or a notice in its place.
+ * - The description box: the row's own words (Friends, Doubles, Squad
+ *   Strike) or the game's, then "  Z: Slippi" or "  Z: YouGame" (the
+ *   description's creation, mn_80229A7C, is redirected here:
+ *   cmake/Wii.cmake); in their place a notice until the cursor moves, or
+ *   "Searching YouGame and Slippi." on Both Unranked (pages_describe).
+ * - Unranked's slider: d-pad left / right or L / R, and its arrows,
+ *   the Rules menu's value arrows on the hovered Unranked row.
  *
  * Each frame of the main menu: mod_menu.c's melee_wii_menu_frame calls
  * melee_wii_online_switch_frame first; pad.c's scene hook, before the main
@@ -94,6 +98,21 @@ void HSD_SisLib_Free(void* p);
 #define PAD_L 0x40u
 #define PAD_A 0x100u
 #define PAD_START 0x1000u
+#define PAD_STICK_LEFT 0x40000u
+#define PAD_STICK_RIGHT 0x80000u
+/* Unranked's slider: the d-pad and L / R. Melee Unlocked's takes the stick
+ * too; here it waits for a test with nobody at the PC (round 9: in Dolphin
+ * the mouse, as the emulated Wiimote, made stick steps nobody pressed).
+ * ONLINE_SLIDER_STICK=1 puts it back. */
+#if defined(ONLINE_SLIDER_STICK) && ONLINE_SLIDER_STICK
+#define SLIDER_STICK_LEFT PAD_STICK_LEFT
+#define SLIDER_STICK_RIGHT PAD_STICK_RIGHT
+#else
+#define SLIDER_STICK_LEFT 0u
+#define SLIDER_STICK_RIGHT 0u
+#endif
+#define SLIDER_LEFT (PAD_LEFT | SLIDER_STICK_LEFT | PAD_L)
+#define SLIDER_RIGHT (PAD_RIGHT | SLIDER_STICK_RIGHT | PAD_R)
 
 /* Slippi's MnMaAll.usd (as so_files.c makes it from the disc and its
  * patch): where the options' labels and the heading are, file offsets */
@@ -115,14 +134,18 @@ static const u8 PAGE_DOES[2][OPTS] = {
     /* YouGame */ { OPT_RANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
 };
 static const u8 PAGE_LOCK[2] = { 0x01, 0x00 }; /* mn_80229938's mask: Slippi's page has no Ranked */
-/* Z: the row the cursor goes to on the other page (Melee Unlocked's pairs:
- * Unranked and Unranked, Friends and Slippi Direct, the rest in place) */
+/* Z: the option the cursor goes to on the other page, Melee Unlocked's
+ * pages_partner: Unranked and Unranked (the second row of both pages),
+ * YouGame Ranked and Slippi Direct, Friends and Doubles to Slippi Teams (and
+ * Teams back to Doubles), Squad Strike and Slippi Party */
 static const u8 TURN_TO[2][OPTS] = {
-    /* from Slippi's to YouGame's */ { OPT_UNRANKED, OPT_TEAMS, OPT_UNRANKED, OPT_DIRECT, OPT_PARTY },
-    /* from YouGame's to Slippi's */ { OPT_TEAMS, OPT_DIRECT, OPT_UNRANKED, OPT_DIRECT, OPT_PARTY },
+    /* from Slippi's (options 1 Direct, 2 Unranked, 3 Teams, 4 Party) to
+     * YouGame's (0 Ranked, 1 Unranked, 2 Doubles, 3 Friends, 4 Squad Strike) */
+    { 1, 0, 1, 2, 4 },
+    /* from YouGame's to Slippi's */
+    { 1, 2, 3, 3, 4 },
 };
 
-#define NOTICE_FRAMES 150 /* 2.5 s */
 #define SETTLE_FRAMES 30  /* after a page turn: no Z or slider for half a second */
 
 static int s_lock_set = -1;     /* the mask written, or -1 not yet */
@@ -131,8 +154,8 @@ static u8* s_painted;           /* the archive whose labels are ours, and for wh
 static int s_painted_page = -1, s_painted_unranked = -1;
 static void* s_menu;            /* the screen's MainMenuData (from its descriptions) */
 static void* s_described;       /* the description this file last wrote */
-static const char* s_notice;    /* a notice in the description box, for s_notice_frames */
-static int s_notice_frames;
+static const char* s_notice;    /* a notice in the description box, until the cursor moves: */
+static int s_notice_opt;        /* the option it was shown on */
 static int s_settle;            /* frames left before input counts again */
 
 static int page_now(void)
@@ -197,6 +220,19 @@ static const char* row_notice(int page, int opt)
     case SHOW_SQUAD: return "Squad Strike is not on the Wii yet.";
     case SHOW_SLP_TEAMS: return "Slippi Teams is not on the Wii yet.";
     default: return "Slippi Party is not on the Wii yet.";
+    }
+}
+
+/* A row's own words in the description box (Melee Unlocked's
+ * pages_row_words, outside its launcher): NULL for the rows whose option is
+ * their own, which keep the game's (Slippi's) words */
+static const char* row_words(int page, int opt)
+{
+    switch (PAGE_SHOW[page][opt]) {
+    case SHOW_FRIENDS: return "Play a friend by code.";
+    case SHOW_DOUBLES: return "Play 2v2, alone or with a friend.";
+    case SHOW_SQUAD: return "Play with 4 fighters each.";
+    default: return NULL;
     }
 }
 
@@ -377,10 +413,25 @@ void melee_wii_menu_describe(void* data, int menu_kind, int selection)
     page = page_now();
     s_menu = data;
     mn_80229A7C(data, menu_kind, PAGE_DOES[page][selection]);
-    if (s_notice_frames > 0) {
-        describe_text(MENU_DESCRIPTION(data), 0, s_notice);
-    } else {
-        describe_text(MENU_DESCRIPTION(data), 1, page ? "  Z: Slippi" : "  Z: YouGame");
+    {
+        /* Melee Unlocked's pages_describe: a line in place of the words and
+         * the Z (a notice, Unranked's Both), else the row's own words if it
+         * has them (else the game's, of the option it does), then the Z */
+        const char* hint = page ? "  Z: Slippi" : "  Z: YouGame";
+        const char* own = row_words(page, selection);
+        const char* line = s_notice != NULL && selection == s_notice_opt ? s_notice
+                           : PAGE_DOES[page][selection] == OPT_UNRANKED && so_wii_unranked_provider() == 2
+                               ? "Searching YouGame and Slippi."
+                               : NULL;
+        if (line != NULL) {
+            describe_text(MENU_DESCRIPTION(data), 0, line);
+        } else if (own != NULL) {
+            char words[96];
+            snprintf(words, sizeof(words), "%s%s", own, hint);
+            describe_text(MENU_DESCRIPTION(data), 0, words);
+        } else {
+            describe_text(MENU_DESCRIPTION(data), 1, hint);
+        }
     }
     s_described = MENU_DESCRIPTION(data);
 }
@@ -389,9 +440,11 @@ void melee_wii_menu_describe(void* data, int menu_kind, int selection)
  * (and its first description inline, out of the redirect's reach): its
  * MainMenuData, kept; the next frame finds the description new, and writes it */
 void GObj_InitUserData(void* gobj, u8 kind, void (*remove)(void*), void* data);
+static void arrows_show(void* data, int show);
 void melee_wii_menu_panel(void* gobj, u8 kind, void (*remove)(void*), void* data)
 {
     GObj_InitUserData(gobj, kind, remove, data);
+    arrows_show(s_menu, 0); /* (the screen left slides out without them) */
     s_menu = data;
     s_described = NULL;
 }
@@ -406,8 +459,184 @@ static void redescribe(void)
 static void notice(const char* text)
 {
     s_notice = text;
-    s_notice_frames = NOTICE_FRAMES;
+    s_notice_opt = MAIN_MENU_HOVERED;
     redescribe();
+}
+
+/* ---- Unranked's arrows --------------------------------------------------- */
+
+/* Melee Unlocked's pages_arrows_*: the game's own value arrows of the Rules
+ * menu (MenMainCursorRl_Top in MnMaAll: parts 15 and 14, the chevrons beside
+ * a rule's value, with their model, material and animation), one copy
+ * parented to the hovered Unranked row's plate group, so they sit in the
+ * menu's scene and move, tilt and scale with the row's hover animation. The
+ * rest of that cursor is hidden. Both chevrons always (the slider goes
+ * round), only on the hovered Unranked row, after the plate's ring. No joint
+ * is kept from one frame to the next: a freed menu's joints go to the next
+ * menu's rows. */
+typedef struct Jobj Jobj; /* sysdolphin/baselib/jobj.h's HSD_JObj, the fields used here */
+struct Jobj {
+    u8 object[8];
+    Jobj* next;
+    Jobj* parent;
+    Jobj* child;
+    u32 flags;
+    void* u;
+    f32 rotate[4];
+    f32 scale[3];
+    f32 translate[3];
+};
+#define JOBJ_HIDDEN (1u << 4)
+#define JOBJ_MTX_INDEP_SRT (1u << 25)
+typedef struct ModelDesc {
+    void* joint;
+    void* animjoint;
+    void* matanim_joint;
+    void* shapeanim_joint;
+} ModelDesc;
+#define RULES_CURSOR ((ModelDesc*) 0x804A0558u) /* MenMainCursorRl_Top, loaded with the main menu */
+#define MENU_TREE(data) ((Jobj**) ((u8*) (data) + 0x4))     /* MainMenuData.tree */
+#define MENU_STATE(data) (*(volatile u8*) ((u8*) (data) + 0x2)) /* MainMenuData.state */
+#define STATE_EXIT_FROM 2
+#define STATE_ENTER_FROM 4
+Jobj* HSD_JObjLoadJoint(void* joint);
+void HSD_JObjAddAnimAll(Jobj* jobj, void* anim, void* matanim, void* shapeanim);
+void HSD_JObjReqAnimAll(Jobj* jobj, f32 frame);
+void HSD_JObjAnimAll(Jobj* jobj);
+void HSD_JObjSetFlagsAll(Jobj* jobj, u32 flags);
+void HSD_JObjClearFlagsAll(Jobj* jobj, u32 flags);
+void HSD_JObjAddChild(Jobj* jobj, Jobj* child);
+void HSD_JObjSetMtxDirty(Jobj* jobj);
+int lb_80011E24(Jobj* root, Jobj** out, ...);   /* the joints at depth-first indices, -1 ends */
+f32 mn_8022ED6C(Jobj* jobj, void* loop);        /* AnimLoopSettings: a looping animation's frame */
+int mn_80229A04(int menu_kind, int selection); /* the option's row (its unlocked ones before it) */
+int mn_80229938(int menu_kind, int selection); /* the option unlocked */
+
+#define ARROW_LX 7.6384f /* the chevron pointing left */
+#define ARROW_RX 7.8151f /* the chevron pointing right */
+#define ARROW_Y (-0.0660f)
+#define ARROW_LY 0.0115f /* the left chevron's own lift */
+#define ARROW_Z 0.1f
+#define ARROW_K 0.312f   /* each chevron's mesh sits K * scale off its joint */
+#define ARROW_SCALE 0.6f
+#define GROUP_KIDS 5     /* the row's plate group: plate, label, ring, glow, particle; the arrows sixth */
+static f32 s_arrows_anim[3] = { 0.0f, 199.0f, 0.0f }; /* the Rules menu's value arrows */
+
+static Jobj* part_of(Jobj* root, int index)
+{
+    Jobj* part = NULL;
+    lb_80011E24(root, &part, index, -1);
+    return part;
+}
+
+static Jobj* row_group(void* data, int opt)
+{
+    Jobj* slot;
+    if (data == NULL || opt < 0 || opt >= OPTS || (u8) mn_80229938(MENU_KIND_ONLINE, opt) == 0) {
+        return NULL;
+    }
+    slot = MENU_TREE(data)[4 + mn_80229A04(MENU_KIND_ONLINE, opt)]; /* the rows hang from tree 4.. */
+    return slot != NULL && slot->child != NULL ? part_of(slot->child, 1) : NULL;
+}
+
+static Jobj* arrows_of(Jobj* group)
+{
+    Jobj* found = NULL;
+    int n = 0;
+    for (Jobj* j = group != NULL ? group->child : NULL; j != NULL; j = j->next) {
+        if (n++ == GROUP_KIDS) {
+            found = j;
+        }
+    }
+    return n == GROUP_KIDS + 1 ? found : NULL;
+}
+
+static Jobj* arrows_load(Jobj* group)
+{
+    static const int HIDE[] = { 2, 7, 8, 16 }; /* the cursor's plate, label, highlight */
+    Jobj* j;
+    int n = 0;
+    for (Jobj* kid = group->child; kid != NULL; kid = kid->next) {
+        n++;
+    }
+    if (n != GROUP_KIDS || RULES_CURSOR->joint == NULL) {
+        return NULL; /* (not the row as the menu builds it) */
+    }
+    j = HSD_JObjLoadJoint(RULES_CURSOR->joint);
+    if (j == NULL) {
+        return NULL;
+    }
+    HSD_JObjAddAnimAll(j, RULES_CURSOR->animjoint, RULES_CURSOR->matanim_joint, RULES_CURSOR->shapeanim_joint);
+    HSD_JObjReqAnimAll(j, 0.0f);
+    HSD_JObjAnimAll(j);
+    for (u32 i = 0; i < sizeof(HIDE) / sizeof(HIDE[0]); i++) {
+        Jobj* part = part_of(j, HIDE[i]);
+        if (part != NULL) {
+            HSD_JObjSetFlagsAll(part, JOBJ_HIDDEN);
+        }
+    }
+    HSD_JObjAddChild(group, j); /* after the row's own five: the menu's part indices stay */
+    OSReport("online: Unranked's arrows: the Rules menu's value arrows\n");
+    return j;
+}
+
+static void arrow_place(Jobj* part, f32 x, f32 y, f32 scale)
+{
+    if (part == NULL) {
+        return;
+    }
+    part->translate[0] = x;
+    part->translate[1] = y;
+    part->translate[2] = ARROW_Z;
+    part->scale[0] = scale;
+    part->scale[1] = scale;
+    if (!(part->flags & JOBJ_MTX_INDEP_SRT)) {
+        HSD_JObjSetMtxDirty(part);
+    }
+    HSD_JObjClearFlagsAll(part, JOBJ_HIDDEN);
+}
+
+/* data: the Online Play panel; show: the arrows on its hovered Unranked
+ * row, every other copy in its rows hidden (all of them when it leaves) */
+static void arrows_show(void* data, int show)
+{
+    Jobj *group = NULL, *arrows;
+    int opt = MAIN_MENU_HOVERED;
+    if (data == NULL || *(volatile u8*) data != MENU_KIND_ONLINE) {
+        return;
+    }
+    if (show && MAIN_MENU_KIND == MENU_KIND_ONLINE && MENU_STATE(data) != STATE_EXIT_FROM &&
+        MENU_STATE(data) != STATE_ENTER_FROM && opt < OPTS && PAGE_DOES[page_now()][opt] == OPT_UNRANKED)
+    {
+        group = row_group(data, opt);
+    }
+    for (int i = 0; i < 10; i++) {
+        Jobj* slot = MENU_TREE(data)[4 + i];
+        Jobj* other;
+        if (slot == NULL || slot->child == NULL) {
+            continue;
+        }
+        other = part_of(slot->child, 1);
+        if (other != NULL && other != group && (arrows = arrows_of(other)) != NULL) {
+            HSD_JObjSetFlagsAll(arrows, JOBJ_HIDDEN);
+        }
+    }
+    if (group == NULL) {
+        return;
+    }
+    arrows = arrows_of(group);
+    if (arrows == NULL && (arrows = arrows_load(group)) == NULL) {
+        return;
+    }
+    {
+        Jobj* animated = part_of(arrows, 13); /* the chevrons' own animation, looping */
+        if (animated != NULL) {
+            HSD_JObjClearFlagsAll(animated, JOBJ_HIDDEN);
+            mn_8022ED6C(animated, s_arrows_anim);
+        }
+    }
+    arrow_place(part_of(arrows, 15), ARROW_LX, ARROW_Y + ARROW_LY - ARROW_K * ARROW_SCALE, ARROW_SCALE);
+    arrow_place(part_of(arrows, 14), ARROW_RX, ARROW_Y + ARROW_K * ARROW_SCALE, ARROW_SCALE);
 }
 
 /* ---- the page turn -------------------------------------------------------- */
@@ -448,6 +677,7 @@ static int rebuild(int page, int row)
      * stayed, drawn under the new one. Its MainMenuData.menu_kind, another
      * screen's (the main menu's) */
     if (s_menu != NULL && *(volatile u8*) s_menu == MENU_KIND_ONLINE) {
+        arrows_show(s_menu, 0); /* (its rows leave without them) */
         *(volatile u8*) s_menu = 0;
     }
     current = CURRENT_PROC_GOBJ;
@@ -477,7 +707,7 @@ void melee_wii_online_scene(int kind)
     if (kind == 1 && so_wii_provider() >= 0) {
         set_lock(page_now());
         s_menu = NULL;
-        s_notice_frames = 0;
+        s_notice = NULL;
     }
 }
 
@@ -492,10 +722,13 @@ void melee_wii_online_switch_frame(void)
     set_lock(page);
     unranked = so_wii_unranked_provider();
     if (MAIN_MENU_KIND != MENU_KIND_ONLINE) {
-        s_notice_frames = 0;
+        s_notice = NULL;
         return;
     }
     opt = MAIN_MENU_HOVERED;
+    if (s_notice != NULL && opt != s_notice_opt) {
+        s_notice = NULL; /* (the new row's description is the game's, written without it) */
+    }
     pressed = 0;
     if (MAIN_MENU_COOLDOWN == 0) {
         /* the buttons pressed this frame on each connected controller
@@ -509,7 +742,7 @@ void melee_wii_online_switch_frame(void)
     }
     if (s_settle > 0) {
         s_settle--;
-        pressed &= ~(PAD_Z | PAD_LEFT | PAD_RIGHT | PAD_L | PAD_R);
+        pressed &= ~(PAD_Z | SLIDER_LEFT | SLIDER_RIGHT);
     }
     if (pressed & PAD_Z) {
         int to = !page;
@@ -519,7 +752,7 @@ void melee_wii_online_switch_frame(void)
             s_settle = SETTLE_FRAMES;
             lbAudioAx_80024030(to ? 0 : 1); /* as Melee Unlocked: forward to Slippi, back to YouGame */
             remember(to);
-            s_notice_frames = 0;
+            s_notice = NULL;
             unranked = so_wii_unranked_provider();
             paint(to, unranked);
             if (rebuild(to, opt < OPTS ? TURN_TO[page][opt] : OPT_UNRANKED) < 0) {
@@ -532,19 +765,22 @@ void melee_wii_online_switch_frame(void)
             notice(so_provider_refusal((SoSwitchResult) res));
         }
     } else if (opt < OPTS && PAGE_DOES[page][opt] == OPT_UNRANKED &&
-               (pressed & (PAD_LEFT | PAD_RIGHT | PAD_L | PAD_R)) != 0)
+               ((pressed & SLIDER_LEFT) != 0) != ((pressed & SLIDER_RIGHT) != 0))
     {
-        /* (the d-pad and L / R, as the game's own choices on a row; not the stick) */
-        /* YouGame | Both | Slippi, round from either end (Melee Unlocked's slider) */
+        /* Left / right or L / R: YouGame | Both | Slippi, round from either
+         * end (Melee Unlocked's pages_unranked_step; its d-pad repeats when
+         * held, these are presses) */
         static const int ORDER[3] = { 1, 2, 0 };
         int at = unranked == 1 ? 0 : unranked == 2 ? 1 : 2;
-        int right = (pressed & (PAD_RIGHT | PAD_R)) != 0;
+        int right = (pressed & SLIDER_RIGHT) != 0;
         int to = ORDER[(at + (right ? 1 : 2)) % 3];
         int res = so_wii_set_unranked(to);
         if (res == 0) {
             OSReport("online: Unranked slider (buttons %08x)\n", (unsigned) pressed);
             lbAudioAx_80024030(2);
             unranked = to;
+            paint(page, unranked);
+            redescribe(); /* (Both's line comes or goes) */
         } else if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));
         }
@@ -558,9 +794,7 @@ void melee_wii_online_switch_frame(void)
         }
     }
     paint(page, unranked);
-    if (s_notice_frames > 0 && --s_notice_frames == 0) {
-        redescribe();
-    }
+    arrows_show(s_menu, s_settle == 0);
     if (s_menu != NULL && MENU_DESCRIPTION(s_menu) != NULL && MENU_DESCRIPTION(s_menu) != s_described) {
         redescribe(); /* (a description made without the redirect) */
     }

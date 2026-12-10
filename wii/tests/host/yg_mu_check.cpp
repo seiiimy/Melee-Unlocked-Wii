@@ -21,9 +21,10 @@ static bool addr_ok(const std::string& s) {  // yougame_link.cpp parse_addr
   return port.valid && inet_pton(AF_INET, s.substr(0, colon).c_str(), &a) == 1;
 }
 int main(int argc, char** argv) {
-  const std::string compat = yougame::compatibility_key(yougame::pool_version(), false, "", false, "", "");
-  std::printf("MU compatibility key (vanilla Source, Unranked/Direct): %s\n", compat.c_str());
-  CHECK(compat == "mu-any-p2");
+  // a release's key: a Squad Strike build's ("-sq" on every key, yougame_squad.h)
+  const std::string compat = yougame::compatibility_key(yougame::pool_version(), false, "", false, "", "sq");
+  std::printf("MU compatibility key (a release, Unranked/Direct): %s\n", compat.c_str());
+  CHECK(compat == "mu-any-p2-sq");
   std::stringstream ss; ss << std::ifstream(argv[1]).rdbuf();
   const json m = json::parse(ss.str());
   const json& d = m["d"];

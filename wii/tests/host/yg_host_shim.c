@@ -70,7 +70,7 @@ int so_socket_send(u32 addr, u16 port, const void *data, u32 len)
 		return (int)len;
 	memset(&to, 0, sizeof(to));
 	to.sin_family = AF_INET;
-	to.sin_addr.s_addr = addr;	/* network byte order, as on the Wii */
+	to.sin_addr.s_addr = htonl(addr);	/* the Wii's u32 is the address as a number: a no-op on big-endian */
 	to.sin_port = htons(port);
 	return (int)sendto(s_udp, data, len, 0, (struct sockaddr *)&to, sizeof(to));
 }
@@ -94,7 +94,7 @@ int so_socket_receive(u32 *addr, u16 *port, void *buf, u32 size, u64 *arrived_us
 	n = recvfrom(s_udp, buf, size, 0, (struct sockaddr *)&from, &fl);
 	if (n < 0)
 		return 0;
-	*addr = from.sin_addr.s_addr;
+	*addr = ntohl(from.sin_addr.s_addr);
 	*port = ntohs(from.sin_port);
 	if (arrived_us)
 		*arrived_us = so_time_us();
@@ -112,7 +112,7 @@ void so_socket_flush(void)
 
 u32 so_local_ip(void)
 {
-	return htonl(0x7F000001);
+	return 0x7F000001;	/* 127.0.0.1 as a number, as so_format_ipv4 reads it */
 }
 
 void *so_malloc(u32 size)

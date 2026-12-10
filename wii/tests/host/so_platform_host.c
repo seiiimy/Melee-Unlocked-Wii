@@ -98,7 +98,7 @@ int so_resolve(const char *host, u32 *addr)
 	hints.ai_family = AF_INET;
 	if (getaddrinfo(host, NULL, &hints, &res) != 0)
 		return -2;
-	*addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
+	*addr = ntohl(((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr);
 	freeaddrinfo(res);
 	return 0;
 }

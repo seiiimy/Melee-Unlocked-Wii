@@ -4,7 +4,11 @@
  * match, prints it, then proves the punched path with 20 numbered datagrams
  * each way and prints the round-trip times.
  *
- * usage: yg_e2e SITE PORT BUILD_SHA [direct CODE]
+ * usage: yg_e2e SITE PORT BUILD_SHA [direct CODE | ranked WINNERS]
+ * ranked: the Ranked queue, then a set played as the game would tell it to
+ * so_ygws (each game's start with its key, then its outcome): WINNERS the
+ * ports that win each game, "1" or "2" a game, "0" a void one, "q" this
+ * side quits there (e.g. "121", "11", "1q").
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +18,7 @@
 #include "so_socket.h"
 #include "so_util.h"
 #include "so_yg.h"
+#include "so_ygws.h"
 
 int main(int argc, char **argv)
 {
@@ -30,9 +35,17 @@ int main(int argc, char **argv)
 	strlcpy(cfg.yg_build_sha, argv[3], sizeof(cfg.yg_build_sha));
 	strlcpy(cfg.yg_version, "melee-wii-test", sizeof(cfg.yg_version));
 	cfg.provider = SO_PROVIDER_YOUGAME;
+	/* live tests on the real site: YG_GUEST=1 (no sign-in), YG_COMPAT (a pool of their own), YG_NO_SHA=1
+	 * the Wii build's hash, which no build row names: the stand-in build */
+	if (getenv("YG_GUEST"))
+		cfg.yg_guest = 1;
+	if (getenv("YG_COMPAT"))
+		strlcpy(cfg.yg_compat, getenv("YG_COMPAT"), sizeof(cfg.yg_compat));
 	memset(&search, 0, sizeof(search));
 	memset(&servers, 0, sizeof(servers));
 	search.mode = SO_MODE_UNRANKED;
+	if (argc > 5 && !strcmp(argv[4], "ranked"))
+		cfg.yg_ranked = 1;	/* Ranked plays Unranked's screens */
 	if (argc > 5 && !strcmp(argv[4], "direct")) {
 		/* the code as the game hands it over: full-width Shift-JIS */
 		const char *c = argv[5];
@@ -103,6 +116,39 @@ int main(int argc, char **argv)
 				i++;
 			}
 			printf("[%u] path: %u/%u pongs, rtt avg %u ms max %u ms\n", port, got, pings, got ? rtt_sum / got : 0, rtt_max);
+			if (cfg.yg_ranked) {
+				/* the set: each game started (its key as both games agreed it) and
+				 * ended, about as fast as the room answers */
+				const char *w = argv[5];
+				char score[48], key[48];
+				int g, over = 0;
+				for (g = 0; w[g] && !over; g++) {
+					SoYgrGame game;
+					if (w[g] == 'q') {
+						printf("[%u] ranked: quitting before game %d\n", port, g + 1);
+						so_ygws_ranked_quit();
+						break;
+					}
+					so_ygr_game_key(0x1000 + g, 31, key, sizeof(key));
+					so_ygws_ranked_game_start(key);
+					so_sleep_us(800000);
+					so_ygr_game_outcome(&game, 2, -1, w[g] == '0' ? -1 : w[g] - '1');
+					game.stage = 31;
+					game.frames = 3600;
+					so_ygws_ranked_game_end(&game);
+					so_sleep_us(1500000);	/* the room settles the game */
+					so_ygws_ranked_status(score, sizeof(score), &over);
+					printf("[%u] ranked: after game %d: %s\n", port, g + 1, score);
+				}
+				so_ygws_ranked_status(score, sizeof(score), &over);
+				printf("[%u] RANKED %s (over %d)\n", port, score, over);
+				so_yg_stop();	/* leaving: the room's result first (the drain) */
+				/* (a set left undecided waits for the room's leave rule: up to the drain) */
+				so_sleep_us(over ? 6000000 : 22000000);
+				so_ygws_ranked_status(score, sizeof(score), &over);
+				printf("[%u] RANKED after leaving: %s (over %d)\n", port, score, over);
+				return 0;
+			}
 			so_sleep_us(1500000);	/* answer the other side's last pings, report sent */
 			{
 				u8 b[64];

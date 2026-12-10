@@ -224,6 +224,9 @@ static void play_script(PADStatus* status)
         } else if (frame - s_base >= next->frame) {
             s_current = *next;
             s_index++;
+            OSReport("PAD: script step %u at frame %u: buttons %04x stick %d,%d (controller 1 err %d)\n", (unsigned) s_index,
+                     (unsigned) (frame - s_base), (unsigned) next->buttons, (int) next->stick[0], (int) next->stick[1],
+                     (int) status[0].err);
         } else {
             break;
         }

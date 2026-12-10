@@ -13,6 +13,7 @@
 #define SO_YGWS_H
 #include "global.h"
 #include "so_yg_msg.h"
+#include "so_yg_ranked.h"
 
 #define SO_YG_SESSION_PATH "/slippi/yougame.json"
 #define SO_YG_SITE_DEFAULT "https://yougame.co"
@@ -31,6 +32,11 @@ typedef struct {
 	u64 token;	/* our probes carry it: nonzero */
 	char match[40];	/* "yg-" + 16 hex: the match's id if we are seat 0 */
 	char player_id[33];	/* 32 hex, this run's anonymous id */
+	int ranked;	/* YouGame Ranked: the ranked queue, its room key, one best-of-3 set */
+	char system[24];	/* the stand-in's system (SoConfig yg_system) */
+	int guest;	/* tests: no sign-in */
+	char compat[40];	/* tests: the room key instead of Melee Unlocked's */
+	int signin_only;	/* the launcher's "YouGame account": sign in, name the account, stop */
 } SoYgwsParams;
 
 typedef enum {
@@ -41,6 +47,7 @@ typedef enum {
 	SO_YGWS_ROOM,	/* in the match's room, exchanging candidates */
 	SO_YGWS_PEER,	/* the opponent's candidate is here (so_ygws_take_peer) */
 	SO_YGWS_FAILED,
+	SO_YGWS_SIGNED_IN,	/* signin_only: done (so_ygws_saved_account names it) */
 } SoYgwsState;
 
 typedef struct {
@@ -69,8 +76,26 @@ void so_ygws_signin_text(char *out, int size);
  * so_ygws_relay_state: 0 waiting, 1 on (so_socket's relay hook set), -1
  * not agreed. */
 void so_ygws_relay_agree(void);
+/* The sign-in kept on the card (SO_YG_SESSION_PATH): 1 with the account's
+ * YouGame name in `name` ("" when not known yet), 0 when there is none.
+ * Needs no session: the launcher's status line. */
+int so_ygws_saved_account(char *name, int size);
+/* Forgets it (the launcher's "sign in with another account"). */
+void so_ygws_forget_account(void);
 int so_ygws_relay_state(void);
 void so_ygws_relay_off(void);
 /* The punch's outcome, for the room (linkReport). */
 void so_ygws_report(int ok, const char *via, u32 ms);
+/* Ranked's set (so_yg_ranked.h), from the game thread: each game's first
+ * frame with its key (so_ygr_game_key), its outcome, the local player
+ * leaving, the opponent gone. The session thread sends what the set owes
+ * and, when the search stops, stays in the room for its result (at most
+ * SO_YGR_DRAIN_MS). Nothing happens outside a Ranked session. */
+void so_ygws_ranked_game_start(const char *key);
+void so_ygws_ranked_game_end(const SoYgrGame *g);
+void so_ygws_ranked_quit(void);
+void so_ygws_ranked_lost(void);
+/* 1 in a Ranked session (`score` "Game 2 - 1:0"...), else 0; `over` 1 once
+ * the set has its final or the room ended it. */
+int so_ygws_ranked_status(char *score, int size, int *over);
 #endif

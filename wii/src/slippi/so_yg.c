@@ -402,6 +402,12 @@ int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServer
 	strlcpy(yg.params.version, config->yg_version, sizeof(yg.params.version));
 	strlcpy(yg.params.build_path, config->yg_build_path, sizeof(yg.params.build_path));
 	strlcpy(yg.params.build_sha, config->yg_build_sha, sizeof(yg.params.build_sha));
+	strlcpy(yg.params.system, config->yg_system, sizeof(yg.params.system));
+	yg.params.guest = config->yg_guest;
+	strlcpy(yg.params.compat, config->yg_compat, sizeof(yg.params.compat));
+	/* Ranked plays Unranked's screens (as Melee Unlocked's Ranked v1): the
+	 * game asks for Unranked, the Online Play page said Ranked */
+	yg.params.ranked = search->mode == SO_MODE_UNRANKED && config->yg_ranked;
 	if (search->mode == SO_MODE_DIRECT) {
 		so_yg_code_ascii(search->connect_code, search->connect_code_len, yg.params.direct, sizeof(yg.params.direct));
 		if (!yg.params.direct[0]) {
@@ -434,7 +440,8 @@ int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServer
 		so_format_ipv4(local, ip, sizeof(ip));
 		so_snprintf(yg.params.lan, sizeof(yg.params.lan), "%s:%u", ip, (unsigned)port);
 	}
-	so_log("yg: searching (mode %d) from port %u", search->mode, (unsigned)port);
+	so_log("yg: searching (%s) from port %u", yg.params.ranked ? "ranked" : search->mode == SO_MODE_DIRECT ? "direct" : "unranked",
+		(unsigned)port);
 	SO_PHASE("yg stun");
 	yg.phase = PH_STUN;
 	yg.state = SO_MM_STUN;

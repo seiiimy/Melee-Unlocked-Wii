@@ -398,6 +398,12 @@ int so_wii_unranked_provider(void)
     return so_client_unranked_provider();
 }
 
+void so_wii_set_yg_ranked(int on)
+{
+    if (s_settings != NULL && s_settings->online)
+        so_client_set_yg_ranked(on);
+}
+
 int so_wii_set_unranked(int provider)
 {
     if (s_settings == NULL || !s_settings->online)

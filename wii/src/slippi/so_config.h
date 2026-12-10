@@ -133,6 +133,10 @@ typedef struct {
 	char yg_slug[48];	/* yougame_slug= */
 	char yg_version[32];	/* this copy's version, sent as copy_version */
 	char yg_build_path[64];	/* the program, whose SHA-256 names this build */
+	char yg_system[24];	/* yougame_system= the system named for the stand-in build (default linux-x64) */
+	u8 yg_guest;
+	char yg_compat[40];	/* yougame_compat= (tests): a room key of their own, so a test meets nobody else */	/* yougame_guest=1 (tests): no sign-in, an anonymous ticket */
+	u8 yg_ranked;	/* this search is YouGame Ranked (so_client_set_yg_ranked); not a setting */
 	char yg_build_sha[65];	/* yougame_build_sha= (tests: instead of hashing) */
 } SoConfig;
 

@@ -73,6 +73,7 @@ static u8 s_provider;
 static char s_yg_build[64];
 static u8 s_have_account;	/* user.json loaded: Slippi's matchmaking can be used */
 static u8 s_page;	/* the Online Play page (Z): SO_PROVIDER_* */
+static u8 s_yg_ranked;	/* the Online Play page's Ranked row was pressed (so_client_set_yg_ranked) */
 static s8 s_unranked = -1;	/* Unranked's slider: SO_PROVIDER_* (Both too), or -1 the page's */
 /* Both Unranked (so_dual.h): this search is the two services' */
 static u8 s_dual_on;
@@ -776,10 +777,15 @@ void so_client_find_match(const SoSearch *search)
 #endif
 	} else if (c.state != SO_CLIENT_OFF) {
 		/* the service: the page's (Z), or for Unranked its slider's */
-		s_dual_on = search->mode == SO_MODE_UNRANKED && s_unranked == SO_PROVIDER_BOTH_ID && s_have_account;
+		/* YouGame Ranked: the Ranked row on YouGame's page, played on Unranked's screens */
+		int ranked = search->mode == SO_MODE_UNRANKED && s_yg_ranked && s_page == SO_PROVIDER_YOUGAME_ID;
+		s_dual_on = !ranked && search->mode == SO_MODE_UNRANKED && s_unranked == SO_PROVIDER_BOTH_ID && s_have_account;
 		/* (Both: Slippi's search first, YouGame's from so_dual) */
-		c.config.provider = s_dual_on ? SO_PROVIDER_SLIPPI
+		c.config.provider = ranked ? SO_PROVIDER_YOUGAME : s_dual_on ? SO_PROVIDER_SLIPPI
 				  : search->mode == SO_MODE_UNRANKED && s_unranked >= 0 ? (u8)s_unranked : s_page;
+		c.config.yg_ranked = (u8)ranked;
+		if (ranked)
+			so_log("client: YouGame Ranked: a best-of-3 set on Unranked's screens");
 		c.search = *search;
 		c.search_requested = 1;
 		c.cancel_requested = 0;
@@ -870,6 +876,11 @@ void so_client_unlock(void)
 int so_client_provider(void)
 {
 	return s_page;
+}
+
+void so_client_set_yg_ranked(int on)
+{
+	s_yg_ranked = on ? 1 : 0;
 }
 
 int so_client_unranked_provider(void)

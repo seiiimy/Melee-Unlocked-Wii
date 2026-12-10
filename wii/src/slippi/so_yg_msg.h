@@ -18,7 +18,17 @@
 #include "global.h"
 #include "so_json.h"
 
-#define SO_YG_COMPAT "mu-any-p2"
+/* Melee Unlocked's room keys as its releases make them (yougame_squad.h
+ * compatibility: every key from a Squad Strike build ends in "-sq", and its
+ * releases are such builds). Without the "-sq" the Wii met only other Wiis.
+ * Unranked and Direct share one; checked against Melee Unlocked's own code by
+ * tests/host/yg_mu_ext_check.cpp. */
+#define SO_YG_COMPAT "mu-any-p2-sq"
+/* Ranked's room key: Melee Unlocked's key with its
+ * vanilla ranked rules' digest (yougame_ranked_rules.h vanilla(), through
+ * branch_digest: YOUGAME_RANKED_BRANCH is ON in its releases). Checked
+ * against Melee Unlocked's own code by tests/host/yg_mu_ranked_key.cpp. */
+#define SO_YG_COMPAT_RANKED "mu-any-p2-rb58b00f4-sq"
 #define SO_YG_PROBE_LEN 14
 #define SO_YG_PROBE 0
 #define SO_YG_ACK 1
@@ -40,9 +50,16 @@ int so_yg_ticket_path(const char *ticket, char *room, int room_size);
 
 /* POST /api/multiplayer/ticket's body for a 1v1 search (Unranked queue, or
  * a room by its code, or Direct: `direct` names the opponent's code, as
- * both players name each other). Returns the length or < 0. */
+ * both players name each other; or Ranked: the ranked queue and Melee
+ * Unlocked's set contract, ranked::set_contract). `stand_in`: the site stood
+ * Melee Unlocked's live build in for this copy (copy_by listing, host.cpp);
+ * `guest`: no sign-in (anonymous). Returns the length or < 0. */
 int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, const char *player_id,
-	const char *name, const char *version, const char *compat, const char *room, const char *direct);
+	const char *name, const char *version, const char *compat, const char *room, const char *direct, int ranked,
+	int stand_in, int guest);
+/* The ticket's answer carries Ranked's best-of-3 contract back
+ * (ranked::set_contract_matches): 1, else 0. */
+int so_yg_ticket_contract_ok(const SoJson *answer);
 
 /* The room message carrying our candidate to connection `to`. */
 int so_yg_cand_msg(char *out, int size, const char *to, const char *compat, const char *code, const char *match,

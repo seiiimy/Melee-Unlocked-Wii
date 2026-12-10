@@ -42,6 +42,11 @@ static int s_peer_ready;
 static char s_report[128];
 static int s_report_pending;
 
+/* Ranked (so_yg_ranked.h): the set, under s_lock; the room key of this search */
+static SoYgrSet s_set;
+static int s_ranked;
+static char s_compat[48] = SO_YG_COMPAT;
+
 /* the room relay */
 #define RELAY_AGREE_MS 5000
 #define RELAY_FLUSH_MS 16	/* Melee Unlocked's kFlushMs */
@@ -60,6 +65,9 @@ static volatile int s_my_port;	/* 1-based, for the relay */
 
 /* the thread's own */
 static char s_client_id[96], s_refresh[768], s_access[2048], s_name[48], s_build[96];
+/* the site stood Melee Unlocked's live build in for this copy: its version (copy_version) */
+static char s_copy_version[32];
+static int s_stand_in;
 static u32 s_access_until;
 static char s_ticket_url[96], s_ticket[1536], s_room[32];
 static u32 s_ticket_at;	/* a ticket lives 5 minutes at the rooms edge */
@@ -289,6 +297,9 @@ static void save_session(void)
 	so_jw_string(&w, s_refresh);
 	so_jw_key(&w, "site");
 	so_jw_string(&w, s_p.site);
+	/* the account's name, for the launcher's "YouGame account" line */
+	so_jw_key(&w, "name");
+	so_jw_string(&w, s_name);
 	so_jw_object_end(&w);
 	n = so_jw_finish(&w);
 	if (n < 0 || so_write_file(SO_YG_SESSION_PATH, text, (u32)n) < 0)
@@ -308,8 +319,10 @@ static void load_session(void)
 	text[n] = '\0';
 	if (so_json_parse(&doc, text, (u32)n) == 0 && so_json_type(&doc) == SO_JSON_OBJECT) {
 		so_json_get_string(&doc, "site", site, sizeof(site), "");
-		if (strcmp(site, s_p.site) == 0)
+		if (strcmp(site, s_p.site) == 0) {
 			so_json_get_string(&doc, "refresh", s_refresh, sizeof(s_refresh), "");
+			so_json_get_string(&doc, "name", s_name, sizeof(s_name), "");
+		}
 	}
 	memset(text, 0, sizeof(text));
 }
@@ -456,8 +469,11 @@ static void who(u32 id)
 	int status, n;
 	url(u, sizeof(u), "/api/multiplayer/code");
 	n = http(id, "GET", u, NULL, NULL, s_access, &status);
-	if (status == 200)
+	if (status == 200) {
 		json_text(s_resp, n, "name", s_name, sizeof(s_name));
+		if (s_name[0] && s_refresh[0])
+			save_session();	/* the name beside the sign-in */
+	}
 	if (!s_name[0])
 		strlcpy(s_name, "Player", sizeof(s_name));
 }
@@ -495,6 +511,8 @@ static int find_build(u32 id)
 	int status, n;
 	if (s_build[0])
 		return 0;
+	s_stand_in = 0;
+	s_copy_version[0] = '\0';
 	if (s_p.build_sha[0])
 		strlcpy(sha, s_p.build_sha, sizeof(sha));
 	else if (program_sha(sha) < 0) {
@@ -512,6 +530,29 @@ static int find_build(u32 id)
 		json_text(s_resp, n, "build_id", s_build, sizeof(s_build));
 	if (s_build[0])
 		return 0;
+	if (status == 404 && s_p.system[0]) {
+		/* A copy no build row names plays as Melee Unlocked's live build stands
+		 * in for it (yougame-native host.cpp build(): "by": "listing"), in the
+		 * live version's pool. The site names that build and version to a copy
+		 * that asks with a version older than every listed one ("Replaced
+		 * build": current_build, current_version), so the Wii follows each
+		 * Melee Unlocked release without being changed. */
+		char sys[48], cur_build[96], cur_version[32];
+		so_yg_form_escape(s_p.system, sys, sizeof(sys));
+		so_snprintf(u, sizeof(u), "%s/api/native/builds/by-file?slug=%s&sha256=%s&version=0&system=%s", s_p.site, slug, sha,
+			sys);
+		n = http(id, "GET", u, NULL, NULL, NULL, &status);
+		json_text(s_resp, n, "current_build", cur_build, sizeof(cur_build));
+		json_text(s_resp, n, "current_version", cur_version, sizeof(cur_version));
+		if (cur_build[0] && cur_version[0]) {
+			strlcpy(s_build, cur_build, sizeof(s_build));
+			strlcpy(s_copy_version, cur_version, sizeof(s_copy_version));
+			s_stand_in = 1;
+			so_log("yg: plays as Melee Unlocked %s (%s, the live build standing in)", cur_version, s_p.system);
+			return 0;
+		}
+		so_log("yg: no stand-in build: %d", status);
+	}
 	so_log("yg: build lookup answered %d for sha256 %s", status, sha);
 	fail(id, status == 0 ? "Could not reach YouGame"
 		: status == 404 ? "YouGame doesn't recognise this copy (melee-wii): it must be listed on YouGame first"
@@ -528,8 +569,8 @@ static int get_ticket(u32 id)
 	char u[160], code[32];
 	int attempt, status = 0, n = -1;
 	SoJson doc;
-	if (so_yg_ticket_body(body, sizeof(body), s_p.slug, s_build, s_p.player_id, s_name, s_p.version, SO_YG_COMPAT,
-			s_p.room, s_p.direct) < 0) {
+	if (so_yg_ticket_body(body, sizeof(body), s_p.slug, s_build, s_p.player_id, s_name, s_stand_in ? s_copy_version : s_p.version,
+			s_compat, s_p.room, s_p.direct, s_p.ranked, s_stand_in, s_p.guest) < 0) {
 		fail(id, "Could not build the YouGame ticket");
 		return -1;
 	}
@@ -540,12 +581,17 @@ static int get_ticket(u32 id)
 			so_json_get_string(&doc, "url", s_ticket_url, sizeof(s_ticket_url), "");
 			so_json_get_string(&doc, "ticket", s_ticket, sizeof(s_ticket), "");
 			so_json_get_string(&doc, "room", s_room, sizeof(s_room), "");
+			if (s_p.ranked && !so_yg_ticket_contract_ok(&doc)) {
+				/* yougame_link.cpp: the set's rules must come back with the ticket */
+				fail(id, "YouGame did not return the Ranked best-of-three rules. Please try again later.");
+				return -1;
+			}
 			if (s_ticket_url[0] && s_ticket[0]) {
 				s_ticket_at = so_time_ms();
 				return 0;
 			}
 		}
-		if (status == 401 && attempt == 0) {
+		if (status == 401 && attempt == 0 && !s_p.guest) {
 			if (sign_in(id, 1) < 0)
 				return -1;
 			continue;
@@ -558,6 +604,15 @@ static int get_ticket(u32 id)
 	}
 	json_text(s_resp, n, "code", code, sizeof(code));
 	so_log("yg: ticket refused: %d %s", status, code);
+	/* ranked::ticket_error */
+	if (strcmp(code, "ranked_signed_out") == 0) {
+		fail(id, "Sign in to YouGame to play Ranked.");
+		return -1;
+	}
+	if (strcmp(code, "ranked_off") == 0) {
+		fail(id, "Ranked is off for this game.");
+		return -1;
+	}
 	{
 		char text[128];
 		json_text(s_resp, n, "error", text, sizeof(text));
@@ -738,7 +793,7 @@ static void relay_in(int from, const u8 *data, u32 n, void *ctx)
 static int relay_frame(const SoJson *frame, const char *their_conn, int their_port)
 {
 	SoJson d;
-	char from[64], kind[16], compat[24];
+	char from[64], kind[16], compat[48];
 	so_json_get_string(frame, "from", from, sizeof(from), "");
 	if (strcmp(from, their_conn) != 0 || so_json_get(frame, "d", &d) < 0 || so_json_type(&d) != SO_JSON_OBJECT)
 		return 0;
@@ -750,7 +805,7 @@ static int relay_frame(const SoJson *frame, const char *their_conn, int their_po
 	}
 	so_json_get_string(&d, "kind", kind, sizeof(kind), "");
 	so_json_get_string(&d, "compat", compat, sizeof(compat), "");
-	if (strcmp(kind, "mu-relay-ok") == 0 && so_json_get_long(&d, "v", 0) == 1 && strcmp(compat, SO_YG_COMPAT) == 0) {
+	if (strcmp(kind, "mu-relay-ok") == 0 && so_json_get_long(&d, "v", 0) == 1 && strcmp(compat, s_compat) == 0) {
 		s_peer_relay_ok = 1;
 		return 1;
 	}
@@ -819,8 +874,9 @@ static void room(u32 id)
 	static SoYgwsPeer peer;
 	char enc[1600], me[64] = "";
 	SoYgSeat seats[SO_YG_MAX_SEATS];
-	int nseats = 0, have_peer = 0;
-	u32 ping_at, cand_at = 0, full_at = 0, after_peer = 0, agree_until = 0, flush_at = 0;
+	int nseats = 0, have_peer = 0, revision = 0, configured = 0;
+	char host[64] = "";
+	u32 ping_at, cand_at = 0, full_at = 0, after_peer = 0, agree_until = 0, flush_at = 0, drain_until = 0;
 	so_yg_form_escape(s_ticket, enc, sizeof(enc));
 	so_snprintf(path, sizeof(path), "/room/%s?ticket=%s", s_room, enc);
 	if (ws_connect(id, s_ticket_url, path) < 0) {
@@ -832,9 +888,36 @@ static void room(u32 id)
 	s_relay_want = s_relay_state = s_peer_relay_ok = 0;
 	s_rtx_head = s_rtx_tail = 0;
 	ping_at = so_time_ms();
-	while (!stopped(id)) {
-		int res = so_ws_poll(s_ws, s_relay_state == 1 ? RELAY_POLL_MS : POLL_MS), i, mine = -1, other = -1;
+	for (;;) {
+		int res, i, mine = -1, other = -1;
 		u32 now = so_time_ms();
+		if (stopped(id)) {
+			/* Ranked: the room's result first (yougame_link.cpp close_room) */
+			int keep = 0, flush = 0;
+			SoYgrMsg m;
+			so_mutex_lock(&s_lock);
+			if (s_ranked && configured) {
+				if (!drain_until) {
+					drain_until = now + SO_YGR_DRAIN_MS;
+					so_log("yg: ranked: leaving the room (%s)", so_ygr_leaves_at_once(&s_set) ? "conceded" : "waiting for its result");
+				}
+				if (so_ygr_leaves_at_once(&s_set))
+					flush = so_ygr_flush(&s_set, &m);
+				else
+					keep = so_ygr_needs_drain(&s_set) && (s32)(now - drain_until) < 0;
+			}
+			so_mutex_unlock(&s_lock);
+			if (flush) {
+				ws_send(m.text);
+				so_mutex_lock(&s_lock);
+				so_ygr_sent(&s_set, &m);
+				keep = so_ygr_flush(&s_set, &m) != 0;	/* another owed message: next turn */
+				so_mutex_unlock(&s_lock);
+			}
+			if (!keep)
+				break;
+		}
+		res = so_ws_poll(s_ws, s_relay_state == 1 ? RELAY_POLL_MS : POLL_MS);
 		if (res == SO_WS_MESSAGE) {
 			SoJson doc;
 			char t[24];
@@ -849,6 +932,24 @@ static void room(u32 id)
 					fail(id, text);
 					return;
 				}
+			}
+			/* the room's host and roster revision (yougame_room.h read_roster), for Ranked's begin */
+			{
+				SoJson h;
+				if (so_json_get(&doc, "host", &h) == 0)
+					so_json_get_string(&doc, "host", host, sizeof(host), host);
+			}
+			revision = (int)so_json_get_long(&doc, "revision", revision);
+			if (s_ranked && (strcmp(t, "start") == 0 || strcmp(t, "game-result") == 0 || strcmp(t, "result") == 0 ||
+				strcmp(t, "refused") == 0)) {
+				int final;
+				so_mutex_lock(&s_lock);
+				if (strcmp(t, "refused") == 0)
+					so_ygr_refused(&s_set, &doc, now), final = 0;
+				else
+					final = so_ygr_receive(&s_set, &doc);
+				so_mutex_unlock(&s_lock);
+				so_log("yg: ranked: room %s%s", t, final ? " (the set's result)" : "");
 			} else if (strcmp(t, "welcome") == 0 || strcmp(t, "join") == 0 || strcmp(t, "leave") == 0) {
 				int n = so_yg_roster(&doc, seats, SO_YG_MAX_SEATS, strcmp(t, "welcome") == 0 ? me : NULL, sizeof(me));
 				if (n >= 0)
@@ -859,7 +960,7 @@ static void room(u32 id)
 				/* (mu-relay-ok or mu.relay from the opponent) */
 			} else if (!have_peer && strcmp(t, "msg") == 0) {
 				char err[96];
-				int r = so_yg_cand_parse(&doc, SO_YG_COMPAT, &peer.peer, err, sizeof(err));
+				int r = so_yg_cand_parse(&doc, s_compat, &peer.peer, err, sizeof(err));
 				if (r < 0) {
 					ws_end();
 					fail(id, err);
@@ -887,6 +988,9 @@ static void room(u32 id)
 			}
 			if (s_relay_state == 1)
 				so_socket_set_relay(NULL);
+			so_mutex_lock(&s_lock);
+			so_ygr_room_closed(&s_set);
+			so_mutex_unlock(&s_lock);
 			if (!have_peer)
 				fail(id, "Lost the connection to the YouGame room");
 			else
@@ -910,7 +1014,7 @@ static void room(u32 id)
 		}
 		/* our candidate, each second until a few after theirs came */
 		if (full_at && peer.them.conn[0] && (!have_peer || now - after_peer < 3000) && now - cand_at >= CAND_EVERY_MS) {
-			if (so_yg_cand_msg(out, sizeof(out), peer.them.conn, SO_YG_COMPAT, "",
+			if (so_yg_cand_msg(out, sizeof(out), peer.them.conn, s_compat, "",
 					peer.my_slot == 0 ? s_p.match : "", s_p.lan, s_p.ext, s_p.token) > 0)
 				ws_send(out);
 			cand_at = now;
@@ -919,6 +1023,33 @@ static void room(u32 id)
 			ws_end();
 			fail(id, "Your opponent did not answer");
 			return;
+		}
+		/* Ranked: the set, once both seats are known; then what it owes the room */
+		if (s_ranked && have_peer && !configured) {
+			const char *ids[2] = { "", "" };
+			for (i = 0; i < nseats; i++)
+				if (seats[i].slot == 0 || seats[i].slot == 1)
+					ids[seats[i].slot] = seats[i].id;
+			if (ids[0][0] && ids[1][0]) {
+				so_mutex_lock(&s_lock);
+				so_ygr_configure(&s_set, peer.my_slot, ids[0], ids[1]);
+				so_mutex_unlock(&s_lock);
+				configured = 1;
+				so_log("yg: ranked: a best-of-3 set, we are port %d", peer.my_slot + 1);
+			}
+		}
+		if (s_ranked && configured) {
+			SoYgrMsg m;
+			int due;
+			so_mutex_lock(&s_lock);
+			due = so_ygr_due(&s_set, now ? now : 1, me[0] && strcmp(me, host) == 0, revision, &m);
+			so_mutex_unlock(&s_lock);
+			if (due) {
+				ws_send(m.text);
+				so_mutex_lock(&s_lock);
+				so_ygr_sent(&s_set, &m);
+				so_mutex_unlock(&s_lock);
+			}
 		}
 		so_mutex_lock(&s_lock);
 		if (s_report_pending) {
@@ -932,7 +1063,8 @@ static void room(u32 id)
 			ws_send(out);
 		/* the room relay: agreed by both seats, then 16 ms flushes */
 		if (s_relay_want && !agree_until) {
-			static const char ok[] = "{\"t\":\"msg\",\"d\":{\"kind\":\"mu-relay-ok\",\"v\":1,\"compat\":\"" SO_YG_COMPAT "\"}}";
+			char ok[128];
+			so_snprintf(ok, sizeof(ok), "{\"t\":\"msg\",\"d\":{\"kind\":\"mu-relay-ok\",\"v\":1,\"compat\":\"%s\"}}", s_compat);
 			ws_send(ok);
 			agree_until = now + RELAY_AGREE_MS;
 			so_log("yg: own UDP failed: asking the opponent for the room relay");
@@ -967,10 +1099,22 @@ static void run_session(u32 id)
 	s_build[0] = '\0';
 	s_room[0] = '\0';
 	load_session();
-	if (sign_in(id, 0) < 0 || stopped(id))
+	if (s_p.guest && !s_p.signin_only) {
+		/* tests (yougame_guest=1): an anonymous ticket, as casual and private rooms allow */
+		s_access[0] = '\0';
+		if (!s_name[0])
+			strlcpy(s_name, "Wii", sizeof(s_name));
+	} else {
+		if (sign_in(id, 0) < 0 || stopped(id))
+			return;
+		if (!s_name[0] || s_p.signin_only)
+			who(id);
+	}
+	if (s_p.signin_only) {
+		if (!stopped(id))
+			set_state(id, SO_YGWS_SIGNED_IN);
 		return;
-	if (!s_name[0])
-		who(id);
+	}
 	if (find_build(id) < 0 || stopped(id))
 		return;
 	if (get_ticket(id) < 0 || stopped(id))
@@ -1025,6 +1169,9 @@ int so_ygws_start(const SoYgwsParams *params)
 		return -3;
 	so_mutex_lock(&s_lock);
 	s_p = *params;
+	s_ranked = params->ranked;
+	strlcpy(s_compat, params->compat[0] ? params->compat : params->ranked ? SO_YG_COMPAT_RANKED : SO_YG_COMPAT, sizeof(s_compat));
+	so_ygr_init(&s_set);
 	s_error[0] = '\0';
 	s_signin[0] = '\0';
 	s_peer_ready = 0;
@@ -1087,6 +1234,96 @@ void so_ygws_report(int ok, const char *via, u32 ms)
 	strlcpy(s_report, text, sizeof(s_report));
 	s_report_pending = 1;
 	so_mutex_unlock(&s_lock);
+}
+
+/* ---- Ranked, from the game thread ---------------------------------------- */
+
+void so_ygws_ranked_game_start(const char *key)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_start_game(&s_set, key);
+	so_mutex_unlock(&s_lock);
+}
+
+void so_ygws_ranked_game_end(const SoYgrGame *g)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_report_game(&s_set, g);
+	so_mutex_unlock(&s_lock);
+	so_log("yg: ranked game: %s%s", g->winner >= 0 ? (g->winner == 0 ? "port 1 won" : "port 2 won") : "no winner",
+		g->forfeit ? "; a No Contest: the set goes to the other player" : "");
+}
+
+void so_ygws_ranked_quit(void)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_quit(&s_set);
+	so_mutex_unlock(&s_lock);
+}
+
+void so_ygws_ranked_lost(void)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_lost(&s_set, so_time_ms());
+	so_mutex_unlock(&s_lock);
+}
+
+int so_ygws_ranked_status(char *score, int size, int *over)
+{
+	int on;
+	if (!s_started)
+		return 0;
+	so_mutex_lock(&s_lock);
+	on = s_ranked;
+	if (on) {
+		if (score)
+			so_ygr_score_text(&s_set, score, size);
+		if (over)
+			*over = so_ygr_over(&s_set);
+	}
+	so_mutex_unlock(&s_lock);
+	return on;
+}
+
+int so_ygws_saved_account(char *name, int size)
+{
+	static char text[1024];
+	char refresh[16];
+	SoJson doc;
+	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1), ok = 0;
+	if (size > 0)
+		name[0] = '\0';
+	if (n <= 0)
+		return 0;
+	text[n] = '\0';
+	if (so_json_parse(&doc, text, (u32)n) == 0 && so_json_type(&doc) == SO_JSON_OBJECT) {
+		so_json_get_string(&doc, "refresh", refresh, sizeof(refresh), "");
+		ok = refresh[0] != '\0';
+		if (ok && size > 0)
+			so_json_get_string(&doc, "name", name, size, "");
+	}
+	memset(text, 0, sizeof(text));
+	return ok;
+}
+
+void so_ygws_forget_account(void)
+{
+	static const char none[] = "{}";
+	if (so_write_file(SO_YG_SESSION_PATH, none, sizeof(none) - 1) < 0)
+		so_log("yg: could not forget the sign-in");
+	s_refresh[0] = s_access[0] = s_name[0] = '\0';
 }
 
 void so_ygws_relay_agree(void)

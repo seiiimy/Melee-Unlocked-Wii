@@ -44,6 +44,8 @@ int so_wii_switch_provider(int provider);
  * so_wii_switch_provider's results) */
 int so_wii_unranked_provider(void);
 int so_wii_set_unranked(int provider);
+/* The Online Play page's press: YouGame's Ranked row or not (so_client_set_yg_ranked). */
+void so_wii_set_yg_ranked(int on);
 /* The Online Play screen's line for the service in use ("YouGame Online
  * Z: Slippi"); after a refused switch, why */
 void so_wii_provider_hint(int refused, char* out, int size);

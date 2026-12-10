@@ -132,7 +132,9 @@ static const u8 PAGE_SHOW[2][OPTS] = {
 };
 static const u8 PAGE_DOES[2][OPTS] = {
     /* Slippi */ { OPT_RANKED, OPT_DIRECT, OPT_UNRANKED, OPT_TEAMS, OPT_PARTY },
-    /* YouGame */ { OPT_RANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
+    /* YouGame: Ranked plays Unranked's screens (Melee Unlocked's Ranked v1),
+     * so_client_set_yg_ranked says it was Ranked */
+    /* YouGame */ { OPT_UNRANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
 };
 static const u8 PAGE_LOCK[2] = { 0x01, 0x00 }; /* mn_80229938's mask: Slippi's page has no Ranked */
 /* Z: the option the cursor goes to on the other page, Melee Unlocked's
@@ -211,6 +213,8 @@ static void set_lock(int page)
 static int row_locked(int page, int opt)
 {
     int does = PAGE_DOES[page][opt];
+    if (PAGE_SHOW[page][opt] == SHOW_RANKED)
+        return page != 1 || s_ranked_doubles; /* YouGame Ranked plays; Ranked Doubles not yet */
     return does == OPT_RANKED || does == OPT_TEAMS || does == OPT_PARTY;
 }
 
@@ -231,7 +235,7 @@ static const char* row_notice(int page, int opt)
 static const char* row_words(int page, int opt)
 {
     switch (PAGE_SHOW[page][opt]) {
-    case SHOW_RANKED: return s_ranked_doubles ? "Ranked 2v2, alone or with a friend." : NULL;
+    case SHOW_RANKED: return s_ranked_doubles ? "Ranked 2v2, alone or with a friend." : "Best of 3 for your YouGame rank.";
     case SHOW_FRIENDS: return "Play a friend by code.";
     case SHOW_DOUBLES: return "Play 2v2, alone or with a friend.";
     case SHOW_SQUAD: return "Play with 4 fighters each.";
@@ -433,7 +437,7 @@ void melee_wii_menu_describe(void* data, int menu_kind, int selection)
         const char* hint = page ? "  Z: Slippi" : "  Z: YouGame";
         const char* own = row_words(page, selection);
         const char* line = s_notice != NULL && selection == s_notice_opt ? s_notice
-                           : PAGE_DOES[page][selection] == OPT_UNRANKED && so_wii_unranked_provider() == 2
+                           : PAGE_SHOW[page][selection] == SHOW_UNRANKED && so_wii_unranked_provider() == 2
                                ? "Searching YouGame and Slippi."
                                : NULL;
         if (line != NULL) {
@@ -1144,7 +1148,7 @@ void melee_wii_online_switch_frame(void)
         if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));
         }
-    } else if (opt < OPTS && PAGE_DOES[page][opt] == OPT_UNRANKED &&
+    } else if (opt < OPTS && PAGE_SHOW[page][opt] == SHOW_UNRANKED &&
                ((repeated & SLIDER_LEFT) || (pressed & PAD_L)) != ((repeated & SLIDER_RIGHT) || (pressed & PAD_R)))
     {
         /* YouGame | Both | Slippi, round from either end (Melee Unlocked's
@@ -1174,6 +1178,7 @@ void melee_wii_online_switch_frame(void)
         lbAudioAx_80024030(2);
         redescribe();
     } else if ((pressed & (PAD_A | PAD_START)) != 0 && opt < OPTS) {
+        so_wii_set_yg_ranked(page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED && !s_ranked_doubles);
         if (row_locked(page, opt)) {
             MAIN_MENU_COOLDOWN = 2; /* the screen's own code is not to see the button */
             lbAudioAx_80024030(0);

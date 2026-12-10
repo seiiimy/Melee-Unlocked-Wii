@@ -80,6 +80,11 @@
 - Seen in Dolphin: 5 rows, heading "YouGame", Doubles' notice. No page-turn animation (mn_80229894 frees the
   calling proc). Next: stage 2 Slippi Teams/Party, stage 3 Both Unranked, stage 4 YouGame modes.
 
+## Round 8 (audit against docs/IMPLEMENTATION_PLAN.md)
+- COMPATIBILITY.md: status per phase with its evidence kind (host / Dolphin / live / Wii), pinned versions,
+  blockers, and the Ranked scope from yougame-native/online (mpTicket ranked fields, playerSeat, receipts) and
+  Melee Unlocked's yougame_ranked.h (best-of-3 set per room, server-settled).
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

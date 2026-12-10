@@ -339,6 +339,9 @@ if(MELEE_ORIG_CODE)
                 --redirect mnMain_Scene_OnFrame:mn_8022F218:melee_wii_menu_frame
                 --redirect gm_Scene_DebugMenu_OnEnter:un_80304168:melee_wii_menu_open
                 --redirect un_80303AC4:un_803039A4:melee_wii_menu_stick
+                # Online Play's description box: the row's words and "Z: Slippi" (wii/src/online_switch.c)
+                --redirect fn_8022AFEC:mn_80229A7C:melee_wii_menu_describe
+                --redirect mn_8022B3A0:GObj_InitUserData:melee_wii_menu_panel
                 # 20XX's "Disable all music" (wii/src/mod_songs.c)
                 --redirect lbAudioAx_80023F28:fn_80023ED4:melee_wii_song_play
                 # 20XX's shield colours (wii/src/mod_fighters.c)

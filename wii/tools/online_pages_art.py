@@ -27,6 +27,59 @@ def grab(fn, names, size, cname):
         out.extend('    ' + ','.join('0x%02x' % c for c in b[i:i + 32]) + ',' for i in range(0, len(b), 32))
         out.append('};')
 grab('mu_online_label_art.h', LABELS, 176 * 32, 'ART_LABEL_BYTES')
+
+# Unranked's slider values as Melee Unlocked shows them: "Unranked", "Both Unranked", "Slippi Unranked", its
+# 192-texel labels (Melee Unlocked widens that row's quad). The Wii's row is Slippi's 176: a label whose ink fits
+# is cropped around it unscaled; a wider one is narrowed to fit (box filter), both centred.
+WIDE = {'mu_sst_un_yougame': 'ART_UN_YOUGAME', 'mu_sst_un_both': 'ART_UN_BOTH', 'mu_sst_un_slippi': 'ART_UN_SLIPPI'}
+def ia4_decode(b, w):
+    px = [[(0, 0)] * w for _ in range(32)]
+    for y in range(32):
+        for x in range(w):
+            v = b[((y // 4) * (w // 8) + x // 8) * 32 + (y % 4) * 8 + x % 8]
+            px[y][x] = (v >> 4, v & 15)  # alpha, intensity
+    return px
+def ia4_encode(px, w):
+    out = bytearray(w * 32)
+    for y in range(32):
+        for x in range(w):
+            a, i = px[y][x]
+            out[((y // 4) * (w // 8) + x // 8) * 32 + (y % 4) * 8 + x % 8] = (a << 4) | i
+    return bytes(out)
+def fit(px, w_in, w_out=176, room=172):
+    cols = [x for x in range(w_in) if any(px[y][x][0] for y in range(32))]
+    x0, x1 = cols[0], cols[-1] + 1
+    ink = x1 - x0
+    dst = [[(0, 0)] * w_out for _ in range(32)]
+    if ink <= room:
+        off = (w_out - ink) // 2
+        for y in range(32):
+            for x in range(ink):
+                dst[y][off + x] = px[y][x0 + x]
+        return dst
+    off = (w_out - room) // 2
+    for y in range(32):
+        for x in range(room):
+            a0, a1 = x0 + x * ink / room, x0 + (x + 1) * ink / room
+            sa = si = cov = 0.0
+            k = int(a0)
+            while k < a1:
+                part = min(a1, k + 1) - max(a0, k)
+                a, i = px[y][k]
+                sa += a * part; si += i * a * part; cov += part
+                k += 1
+            alpha = sa / cov
+            dst[y][off + x] = (int(round(alpha)), int(round(si / sa)) if sa else 0)
+    return dst
+s = open(os.path.join(mu, 'mu_online_label_art.h')).read()
+for k, v in WIDE.items():
+    m = re.search(r'static const unsigned char ' + k + r'\[[^\]]*\][^=]*=\s*\{(.*?)\};', s, re.S)
+    b = bytes(int(x, 16) for x in re.findall(r'0x[0-9a-fA-F]{2}', m.group(1)))
+    assert len(b) == 192 * 32, (k, len(b))
+    art = ia4_encode(fit(ia4_decode(b, 192), 192), 176)
+    out.append('static const unsigned char %s[ART_LABEL_BYTES] __attribute__((aligned(32))) = {' % v)
+    out.extend('    ' + ','.join('0x%02x' % c for c in art[i:i + 32]) + ',' for i in range(0, len(art), 32))
+    out.append('};')
 grab('mu_menu_heading_art.h', HEADS, 2688, 'ART_HEAD_BYTES')
 out.append('#endif')
 open(os.path.join(os.path.dirname(__file__), '../src/online_pages_art.h'), 'w').write('\n'.join(out) + '\n')

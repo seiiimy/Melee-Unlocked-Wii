@@ -94,7 +94,12 @@
   used by the rest of the match. so_yg_phase() added.
 - online_switch.c: slider YouGame | Both | Slippi (Melee Unlocked's order, round), "Both Unranked" label from MU.
 - Tests: yg_dual_test.c (6 cases: turns, Slippi wins, YouGame wins, each failing, both failing, same-step), x86 and
-  qemu big-endian; whole host suite passes. Not built on the PC or run in Dolphin yet (the PC's patch is older).
+  qemu big-endian; whole host suite passes.
+- Built on the PC (devkitPPC steps skipped, no warnings; host suite there too) and seen in Dolphin 2609b: the slider
+  goes YouGame Unranked -> Both Unranked -> Slippi Unranked -> YouGame with Melee Unlocked's labels. The log also
+  showed slider steps nobody pressed, as the mouse moved: likely Dolphin's mouse -> emulated Wiimote (pointer, tilt)
+  turned into stick directions by the port; to check on a real Wii (else: d-pad and L/R only). Both was not searched
+  (it would send the Dolphin test account to Slippi).
 
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).

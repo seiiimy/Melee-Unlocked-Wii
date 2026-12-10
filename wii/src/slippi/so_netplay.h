@@ -29,6 +29,7 @@
 #define SO_NETPLAY_H
 
 #include "global.h"
+#include "so_mu_wire.h"
 #include "so_mm.h"
 #include "so_pads.h"
 
@@ -146,6 +147,8 @@ const SoSelections *so_np_remote_selections(int remote);
 void so_np_send_chat(int message_id);
 /* Returns the last chat message received (0: none) and clears it. */
 int so_np_take_chat(u8 *player_idx);
+/* A Melee Unlocked chat line (YouGame matches), oldest first: 1 with it, else 0. */
+int so_np_take_mu_chat(SoMuChat *out, u8 *player_idx);
 
 void so_np_send_connection_selected(void);
 int so_np_connection_selected(void);

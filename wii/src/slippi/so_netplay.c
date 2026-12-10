@@ -10,6 +10,9 @@
 #include "so_util.h"
 #include "string.h"
 #include "enet/enet.h"
+#include "so_mu_wire.h"	/* Melee Unlocked's build and chat lines */
+#include "so_yg.h"
+#include "so_ygws.h"
 
 #define CONNECT_TIMEOUT_MS 8000
 #define MAX_CONNECTIONS 16
@@ -108,6 +111,16 @@ typedef struct {
 	SoGamePrepStep prep[PREP_QUEUE];
 	u32 prep_head, prep_count;
 	SoSyncedState synced[SO_REMOTE_MAX];
+
+	/* A YouGame match: Melee Unlocked's build message to each opponent once
+	 * connected (chat lines; Ranked's rules digest), its chat lines kept for
+	 * the screen (so_np_take_mu_chat) */
+	u8 mu_build, mu_ranked, mu_build_sent;
+	SoMuChat mu_chat[4];
+	u8 mu_chat_player[4];
+	u32 mu_chat_head, mu_chat_count;
+	u32 mu_chat_window_ms[SO_MAX_PLAYERS];
+	u8 mu_chat_in_window[SO_MAX_PLAYERS];
 
 	SoNpStats stats;
 	u8 packet[16 + SO_LOCAL_PAD_RING * SO_PAD_SIZE];
@@ -579,6 +592,32 @@ static void on_player_drop(Reader *r)
 		so_log("np: player drop packet has too many frames");
 }
 
+/* A Melee Unlocked chat line (0xEC) from an opponent we play: kept for the
+ * screen, at most 4 a sender in 5 s (chat_wire.h RateLimit, the receiver's) */
+static void on_mu_chat(const u8 *data, u32 len, ENetPeer *peer)
+{
+	Connection *c = find_connection(peer);
+	SoMuChat m;
+	u32 now = so_time_ms(), at;
+	if (!np->mu_build || !c || c->player_idx >= SO_MAX_PLAYERS || so_mu_chat_decode(data, len, &m) < 0)
+		return;
+	if (now - np->mu_chat_window_ms[c->player_idx] >= 5000) {
+		np->mu_chat_window_ms[c->player_idx] = now;
+		np->mu_chat_in_window[c->player_idx] = 0;
+	}
+	if (++np->mu_chat_in_window[c->player_idx] > 4)
+		return;
+	at = (np->mu_chat_head + np->mu_chat_count) % 4;
+	if (np->mu_chat_count == 4) {
+		np->mu_chat_head = (np->mu_chat_head + 1) % 4;	/* the oldest goes */
+		np->mu_chat_count--;
+	}
+	np->mu_chat[at] = m;
+	np->mu_chat_player[at] = c->player_idx;
+	np->mu_chat_count++;
+	so_log("np: chat line from player %u (%u characters)", (unsigned)c->player_idx + 1, (unsigned)strlen(m.text));
+}
+
 static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 {
 	Reader r;
@@ -615,6 +654,12 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 	case MSG_PLAYER_DROP:
 		on_player_drop(&r);
 		break;
+	case SO_MU_MSG_CHAT:
+		on_mu_chat(data + 1, len - 1, peer);
+		break;
+	case SO_MU_MSG_BUILD:
+	case SO_MU_MSG_VOICE:
+		break;	/* Melee Unlocked's: nothing the Wii needs from them */
 	default:
 		if (r.ok)
 			so_log("np: unknown message 0x%02x", data[0]);
@@ -777,6 +822,8 @@ static void on_disconnect(ENetPeer *peer, u32 data)
 		np->disconnect_reason = data;
 	if (is_server && all_for_key && all_disconnected())
 		set_disconnected();
+	if (is_server && all_for_key)
+		so_ygws_ranked_lost();	/* (outside YouGame Ranked: nothing) */
 }
 
 /* ---- API ----------------------------------------------------------------- */
@@ -860,6 +907,8 @@ int so_np_start(const SoMatchResult *match, u16 port, const SoConfig *config)
 	np->ack_delay_us = config->ack_delay_us;
 	np->pace_acks = config->pad_pacing && config->ack_delay_us;
 	np->local_sel.player_idx = np->local_idx;
+	np->mu_build = config->provider == SO_PROVIDER_YOUGAME;
+	np->mu_ranked = np->mu_build && config->yg_ranked;
 
 	/* The same port matchmaking used: that is the one the NATs opened. */
 	bind_address.host = ENET_HOST_ANY;
@@ -941,6 +990,17 @@ void so_np_poll(void)
 				all = 0;
 		if (all) {
 			np->status = SO_NP_CONNECTED;
+			if (np->mu_build && !np->mu_build_sent) {
+				u8 b[96];
+				u32 len = so_mu_build_msg(b, sizeof(b), np->local_idx, np->mu_ranked ? SO_MU_RANKED_DIGEST : NULL,
+					SO_MU_CAPS4_CHAT);
+				if (len) {
+					send_all(b, len);
+					flush();
+				}
+				np->mu_build_sent = 1;
+				so_log("np: build message sent (chat%s)", np->mu_ranked ? ", ranked rules" : "");
+			}
 			SO_PHASE("np connected");
 			so_log("np: connected to %d opponent%s", np->remote_count, np->remote_count == 1 ? "" : "s");
 		} else if (so_time_ms() - np->started_ms >= CONNECT_TIMEOUT_MS) {
@@ -1186,6 +1246,17 @@ void so_np_send_chat(int message_id)
 	so_put_u32(p + 1, (u32)message_id);
 	p[5] = np->local_idx;
 	send_all(p, sizeof(p));
+}
+
+int so_np_take_mu_chat(SoMuChat *out, u8 *player_idx)
+{
+	if (!np || !np->mu_chat_count)
+		return 0;
+	*out = np->mu_chat[np->mu_chat_head];
+	*player_idx = np->mu_chat_player[np->mu_chat_head];
+	np->mu_chat_head = (np->mu_chat_head + 1) % 4;
+	np->mu_chat_count--;
+	return 1;
 }
 
 int so_np_take_chat(u8 *player_idx)

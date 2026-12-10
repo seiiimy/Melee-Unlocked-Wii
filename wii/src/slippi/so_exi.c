@@ -10,6 +10,8 @@
 #include "so_alloc.h"
 #include "so_client.h"
 #include "so_yg.h"
+#include "so_ygws.h"	/* YouGame Ranked's set */
+#include "so_mu_wire.h"	/* chat lines, the DEV tag */
 #include "so_entropy.h"
 #include "so_files.h"
 #include "so_netplay.h"
@@ -197,6 +199,11 @@ static struct {
 	int pool_count;
 	u8 sent_chat;	/* remote_sent_chat_message_id */
 	char forced_error[64];	/* forcedError: shown until the lobby ends */
+	/* YouGame Ranked: the game's id for the room, from what both games agreed
+	 * (yougame_link.cpp game_started(rng, stage)); the set ended by itself */
+	long long yg_rng;
+	int yg_stage;
+	u8 yg_in_set, yg_set_over;
 
 	s32 last_frame;	/* of the previous ONLINE_INPUTS */
 	int dummies_sent;	/* the delay frames' empty pads, this game */
@@ -335,6 +342,11 @@ static int client_up(void)
 /* handleConnectionCleanup */
 static void cleanup(void)
 {
+	/* Leaving a Ranked set it has not finished concedes it (Slippi's status 40
+	 * in Melee Unlocked); a set over by itself is not conceded */
+	if (x.yg_in_set && !x.yg_set_over)
+		so_ygws_ranked_quit();
+	x.yg_in_set = x.yg_set_over = 0;
 	if (client_up())
 		so_client_cancel();
 	reset_selections(&x.local_sel);
@@ -843,6 +855,13 @@ static void on_online_inputs(const u8 *p)
 		so_client_lock();
 		so_np_start_game();
 		so_client_unlock();
+		{
+			char key[48];
+			so_ygr_game_key(x.yg_rng, x.yg_stage, key, sizeof(key));
+			so_ygws_ranked_game_start(key);
+			if (so_ygws_ranked_status(NULL, 0, NULL))
+				x.yg_in_set = 1;
+		}
 		MARK(52);
 		so_rollback_start_game();
 		MARK(53);
@@ -1243,6 +1262,8 @@ static u32 build_game(int remotes, u8 *alt_out)
 			melee_wii_costumes_match(0xFF, 0);	/* (no slot of ours: nobody's) */
 	}
 	*alt_out = alt;
+	x.yg_rng = rng;
+	x.yg_stage = stage;
 	return rng;
 }
 
@@ -1255,6 +1276,19 @@ static void on_get_match_state(void)
 	u32 rng = 0;
 	int remotes = 0, built = 0, i;
 	char error[128];
+
+	/* YouGame Ranked: a set with its final (or a room that ended it) breaks the
+	 * pair, its score in the error box (yougame_ranked.h Set::over) */
+	if (x.yg_in_set && !x.yg_set_over && !x.forced_error[0]) {
+		char score[48];
+		int over = 0;
+		if (so_ygws_ranked_status(score, sizeof(score), &over) && over) {
+			so_log("exi: YouGame Ranked: %s", score);
+			x.yg_set_over = 1;
+			cleanup();
+			strlcpy(x.forced_error, score, sizeof(x.forced_error));
+		}
+	}
 
 	for (;;) {
 		r = answer(MSRB_SIZE);
@@ -1320,6 +1354,14 @@ static void on_get_match_state(void)
 				so_np_send_chat(SO_CHAT_DISABLED);
 				chat_id = 0;
 			}
+			if (!chat_id && so_client_config()->chat) {
+				/* a Melee Unlocked player's typed line, in Slippi's chat box */
+				SoMuChat line;
+				if (so_np_take_mu_chat(&line, &from)) {
+					so_text_set_mu_line(line.text);
+					chat_id = SO_CHAT_MU_LINE;
+				}
+			}
 			/* the sender's port (with several opponents, theirs) */
 			chat_player = remotes == 1 ? x.remote_idx : from;
 		} else {
@@ -1383,7 +1425,15 @@ static void on_get_match_state(void)
 	if (m) {
 		char opponents[64] = "";
 		for (i = 0; i < 4 && i < m->player_count; i++) {
-			so_game_string(m->players[i].display_name, 15, r + 0x02E + i * 31);
+			/* the developers' DEV tag (Melee Unlocked's h_player_badge): by the
+			 * connect code matchmaking named, never a display name */
+			if (so_mu_badge(m->players[i].connect_code)) {
+				char tagged[48];
+				so_snprintf(tagged, sizeof(tagged), "DEV %s", m->players[i].display_name);
+				so_game_string(tagged, 15, r + 0x02E + i * 31);
+			} else {
+				so_game_string(m->players[i].display_name, 15, r + 0x02E + i * 31);
+			}
 			so_game_connect_code(m->players[i].connect_code, r + 0x0C9 + i * 10);
 			strlcpy((char *)r + 0x0F1 + i * 29, m->players[i].uid, 29);
 		}
@@ -2076,6 +2126,19 @@ void so_exi_write(const u8 *request, u32 dma_len)
 		answer(16)[1] = 1;	/* hidden, fetched, unranked */
 		break;
 	case CMD_REPORT_GAME:
+		if (x.yg_in_set) {
+			/* ReportGameQuery (slippi_online.cpp handle_report_game): mode, frames,
+			 * game, tiebreak, winnerIdx, end method, LRAS, timer, players[4] of 9
+			 * bytes, then the game info block */
+			const u8 *p = request + 1, *info = p + 20 + 4 * 9;
+			SoYgrGame g;
+			so_ygr_game_outcome(&g, p[14], (s8)p[15], (s8)p[13]);
+			g.stage = so_get_u16(info + 0xE);
+			g.chars[0] = info[0x60];
+			g.chars[1] = info[0x60 + 0x24];
+			g.frames = (long)so_get_u32(p + 1);
+			so_ygws_ranked_game_end(&g);
+		}
 		log_game();	/* the game is over */
 		break;
 	case CMD_OPEN_LOGIN:

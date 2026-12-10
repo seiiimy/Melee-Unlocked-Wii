@@ -127,10 +127,19 @@
   14, part 13 animated 0-199) parented to the hovered Unranked row's plate group (sixth child), MU's positions
   (x 7.6384 / 7.8151, scale 0.6). Hidden on other rows, while the panel leaves, and on the old panel at a page turn
   or a change of screen.
-- Slider keys: d-pad and L / R. MU also takes the stick; kept off here (round 9's phantom stick steps) until a test
-  with the PC idle; -DONLINE_SLIDER_STICK=1 turns it on.
-- Checked: ppc syntax (-Wall -Wextra, both slider settings) and a ppc -O2 object (its undefined game symbols are all
-  global in symbols.txt). Not built on the PC, not seen in Dolphin.
+- Owner 12-09: no differences from MU's PC version. So also, from mu_menu_label.c (pages_label_swap,
+  row_geo_apply) and MU's release flags (MELEE_DOUBLES on, UI previews off):
+  - Unranked's labels at MU's own 192 texels (ART_UN192_*, no longer narrowed to 176) on a label quad widened to
+    match (the row's plate/label/glow position array copied, the label's vertices scaled, frac lowered if needed);
+    the 176 fitted art stays in the archive only for the frame before.
+  - Squad Strike's label quad 192 wide and raised 2.5 texels; every row's ring at x 5.95, particle at 7.1.
+  - YouGame Ranked's slider Ranked | Ranked Doubles (either way flips; each game starts on Ranked): its 192-texel
+    label, "Ranked 2v2, alone or with a friend.  Z: Slippi", the arrows; A says it is not on the Wii yet.
+  - Slider keys as MU: d-pad or stick left / right, repeating when held (HSD_PadCopyStatus .repeat), and L / R;
+    none on a frame with A / Start / B or a move up or down. (Round 9's phantom stick steps: to watch.)
+- Checked: ppc syntax (-Wall -Wextra) and a ppc -O2 object (its undefined game symbols are all global in
+  symbols.txt; HSD struct offsets taken from the decomp headers by the compiler). Not built on the PC, not seen in
+  Dolphin.
 
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).

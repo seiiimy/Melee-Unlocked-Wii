@@ -30,8 +30,11 @@
  *   description's creation, mn_80229A7C, is redirected here:
  *   cmake/Wii.cmake); in their place a notice until the cursor moves, or
  *   "Searching YouGame and Slippi." on Both Unranked (pages_describe).
- * - Unranked's slider: d-pad left / right or L / R, and its arrows,
- *   the Rules menu's value arrows on the hovered Unranked row.
+ * - Unranked's slider (YouGame | Both | Slippi) and, on YouGame's page,
+ *   Ranked's (Ranked | Ranked Doubles): left / right (d-pad, stick) or
+ *   L / R, with the Rules menu's value arrows on the hovered row; Unranked's
+ *   and Ranked Doubles' labels 192 texels wide on a widened quad, Squad
+ *   Strike's quad widened and raised (Melee Unlocked's mu_menu_label.c).
  *
  * Each frame of the main menu: mod_menu.c's melee_wii_menu_frame calls
  * melee_wii_online_switch_frame first; pad.c's scene hook, before the main
@@ -44,6 +47,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <dolphin/gx/GXEnum.h>
 #include <dolphin/os.h>
 
 #include "launcher.h"
@@ -90,6 +94,7 @@ void HSD_SisLib_Free(void* p);
 #define STATE_EXIT_TO 3  /* MENU_STATE_EXIT_TO: as going back */
 /* HSD_PadCopyStatus[4] (sysdolphin/baselib/controller.h, 0x44 each) */
 #define PAD_TRIGGERED(pad) (*(volatile u32*) (0x804C20BCu + (pad) * 0x44u + 0x8))  /* .trigger */
+#define PAD_REPEATED(pad) (*(volatile u32*) (0x804C20BCu + (pad) * 0x44u + 0xC))  /* .repeat */
 #define PAD_ERR(pad) (*(volatile s8*) (0x804C20BCu + (pad) * 0x44u + 0x41))       /* .err: 0 connected */
 #define PAD_LEFT 0x1u
 #define PAD_RIGHT 0x2u
@@ -98,21 +103,17 @@ void HSD_SisLib_Free(void* p);
 #define PAD_L 0x40u
 #define PAD_A 0x100u
 #define PAD_START 0x1000u
+#define PAD_DOWN 0x4u
+#define PAD_UP 0x8u
+#define PAD_B 0x200u
+#define PAD_STICK_UP 0x10000u
+#define PAD_STICK_DOWN 0x20000u
 #define PAD_STICK_LEFT 0x40000u
 #define PAD_STICK_RIGHT 0x80000u
-/* Unranked's slider: the d-pad and L / R. Melee Unlocked's takes the stick
- * too; here it waits for a test with nobody at the PC (round 9: in Dolphin
- * the mouse, as the emulated Wiimote, made stick steps nobody pressed).
- * ONLINE_SLIDER_STICK=1 puts it back. */
-#if defined(ONLINE_SLIDER_STICK) && ONLINE_SLIDER_STICK
-#define SLIDER_STICK_LEFT PAD_STICK_LEFT
-#define SLIDER_STICK_RIGHT PAD_STICK_RIGHT
-#else
-#define SLIDER_STICK_LEFT 0u
-#define SLIDER_STICK_RIGHT 0u
-#endif
-#define SLIDER_LEFT (PAD_LEFT | SLIDER_STICK_LEFT | PAD_L)
-#define SLIDER_RIGHT (PAD_RIGHT | SLIDER_STICK_RIGHT | PAD_R)
+/* Unranked's slider, as Melee Unlocked's: left / right on the d-pad or the
+ * stick (repeating while held, as the menu's own moves) or L / R (presses) */
+#define SLIDER_LEFT (PAD_LEFT | PAD_STICK_LEFT)
+#define SLIDER_RIGHT (PAD_RIGHT | PAD_STICK_RIGHT)
 
 /* Slippi's MnMaAll.usd (as so_files.c makes it from the disc and its
  * patch): where the options' labels and the heading are, file offsets */
@@ -157,6 +158,7 @@ static void* s_described;       /* the description this file last wrote */
 static const char* s_notice;    /* a notice in the description box, until the cursor moves: */
 static int s_notice_opt;        /* the option it was shown on */
 static int s_settle;            /* frames left before input counts again */
+static int s_ranked_doubles;    /* YouGame's Ranked slider: 0 Ranked, 1 Ranked Doubles (each game starts on Ranked) */
 
 static int page_now(void)
 {
@@ -215,7 +217,7 @@ static int row_locked(int page, int opt)
 static const char* row_notice(int page, int opt)
 {
     switch (PAGE_SHOW[page][opt]) {
-    case SHOW_RANKED: return "YouGame Ranked is not on the Wii yet.";
+    case SHOW_RANKED: return s_ranked_doubles ? "Ranked Doubles is not on the Wii yet." : "YouGame Ranked is not on the Wii yet.";
     case SHOW_DOUBLES: return "Doubles is not on the Wii yet.";
     case SHOW_SQUAD: return "Squad Strike is not on the Wii yet.";
     case SHOW_SLP_TEAMS: return "Slippi Teams is not on the Wii yet.";
@@ -229,11 +231,22 @@ static const char* row_notice(int page, int opt)
 static const char* row_words(int page, int opt)
 {
     switch (PAGE_SHOW[page][opt]) {
+    case SHOW_RANKED: return s_ranked_doubles ? "Ranked 2v2, alone or with a friend." : NULL;
     case SHOW_FRIENDS: return "Play a friend by code.";
     case SHOW_DOUBLES: return "Play 2v2, alone or with a friend.";
     case SHOW_SQUAD: return "Play with 4 fighters each.";
     default: return NULL;
     }
+}
+
+/* The rows with a slider and its arrows: Unranked (YouGame | Both | Slippi)
+ * on both pages, Ranked (Ranked | Ranked Doubles) on YouGame's */
+static int row_slider(int page, int opt)
+{
+    if (opt < 0 || opt >= OPTS) {
+        return 0;
+    }
+    return PAGE_DOES[page][opt] == OPT_UNRANKED || (page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED);
 }
 
 /* ---- the labels and the heading ----------------------------------------- */
@@ -606,7 +619,7 @@ static void arrows_show(void* data, int show)
         return;
     }
     if (show && MAIN_MENU_KIND == MENU_KIND_ONLINE && MENU_STATE(data) != STATE_EXIT_FROM &&
-        MENU_STATE(data) != STATE_ENTER_FROM && opt < OPTS && PAGE_DOES[page_now()][opt] == OPT_UNRANKED)
+        MENU_STATE(data) != STATE_ENTER_FROM && row_slider(page_now(), opt))
     {
         group = row_group(data, opt);
     }
@@ -637,6 +650,363 @@ static void arrows_show(void* data, int show)
     }
     arrow_place(part_of(arrows, 15), ARROW_LX, ARROW_Y + ARROW_LY - ARROW_K * ARROW_SCALE, ARROW_SCALE);
     arrow_place(part_of(arrows, 14), ARROW_RX, ARROW_Y + ARROW_K * ARROW_SCALE, ARROW_SCALE);
+}
+
+/* ---- the rows' labels: Unranked's and Squad Strike's width ---------------- */
+
+/* Melee Unlocked's pages_label_swap and row_geo_apply (mu_menu_label.c),
+ * release build: Unranked's three labels are 192 texels wide (its art as it
+ * is, on a label quad widened to match), Squad Strike's 176-texel label is
+ * drawn on a 192-texel quad raised 2.5 texels, and every row's ring and
+ * particle point sit at 5.95 and 7.1. The other rows' labels are the archive's
+ * texels (paint). A row's plate, label and glow share one position array: a
+ * widened row gets its own copy, the archive and the other rows stay. */
+typedef struct ImageDesc { /* HSD_ImageDesc */
+    const void* image_ptr;
+    u16 width;
+    u16 height;
+    u32 format;
+    u32 mipmap;
+    f32 min_lod;
+    f32 max_lod;
+} ImageDesc;
+typedef struct VtxDesc { /* HSD_VtxDescList */
+    u32 attr;
+    u32 attr_type;
+    u32 comp_cnt;
+    u32 comp_type;
+    u8 frac;
+    u8 pad;
+    u16 stride;
+    const u8* vertex;
+} VtxDesc;
+_Static_assert(sizeof(ImageDesc) == 24 && sizeof(VtxDesc) == 24, "HSD's layouts");
+#define DOBJ_OF(jobj) (*(u8**) ((u8*) (jobj) + 0x18))   /* HSD_JObj.u.dobj */
+#define DOBJ_NEXT(d) (*(u8**) ((d) + 0x4))
+#define DOBJ_MOBJ(d) (*(u8**) ((d) + 0x8))
+#define DOBJ_POBJ(d) (*(u8**) ((d) + 0xC))
+#define MOBJ_TOBJ(m) (*(u8**) ((m) + 0x8))
+#define TOBJ_NEXT(t) (*(u8**) ((t) + 0x8))
+#define TOBJ_IMAGE(t) (*(ImageDesc**) ((t) + 0x58))
+#define POBJ_NEXT(p) (*(u8**) ((p) + 0x4))
+#define POBJ_VERTS(p) (*(VtxDesc**) ((p) + 0x8))
+#define POBJ_FLAGS(p) (*(u16*) ((p) + 0xC))
+#define POBJ_N_DISPLAY(p) (*(u16*) ((p) + 0xE))
+#define POBJ_DISPLAY(p) (*(u8**) ((p) + 0x10))
+#define JOBJ_PTCL (1u << 5)
+#define JOBJ_SPLINE (1u << 14)
+#define LABEL_W 176
+#define LABEL_H 30
+#define WIDE_W 192
+#define ROW_TEXEL (4.69677734375f * 2.0f / 176.0f) /* the label quad's units per texel */
+enum { ROW_PARTS = 3, ROW_VERTS = 128, ROW_ATTRS = 8 };
+enum { GEO_UNRANKED, GEO_SQUAD, GEOS };
+typedef struct RowGeo {
+    u8 pos[ROW_VERTS * 6] __attribute__((aligned(32)));
+    VtxDesc list[ROW_PARTS][ROW_ATTRS];
+    VtxDesc* orig[ROW_PARTS];
+    const void* src;
+    int width, shift;
+    f32 lift;
+} RowGeo;
+static RowGeo s_geo[GEOS];
+static ImageDesc s_wide_image[4];  /* Unranked's YouGame, Both, Slippi; Ranked Doubles */
+static ImageDesc* s_wide_from[4]; /* the archive's each was made from */
+void GXInvalidateVtxCache(void);
+
+static void set_x(Jobj* j, f32 x)
+{
+    if (j != NULL && j->translate[0] != x) {
+        j->translate[0] = x;
+        if (!(j->flags & JOBJ_MTX_INDEP_SRT)) {
+            HSD_JObjSetMtxDirty(j);
+        }
+    }
+}
+
+static VtxDesc* geo_original(VtxDesc* verts, int part)
+{
+    for (int k = 0; k < GEOS; k++) {
+        if (verts == s_geo[k].list[part]) {
+            return s_geo[k].orig[part];
+        }
+    }
+    return verts;
+}
+
+static int attr_size(const VtxDesc* v)
+{
+    if (v->attr_type == GX_INDEX8) {
+        return 1;
+    }
+    if (v->attr_type == GX_INDEX16) {
+        return 2;
+    }
+    if (v->attr_type != GX_DIRECT) {
+        return 0;
+    }
+    if (v->attr <= GX_VA_TEX7MTXIDX) {
+        return 1;
+    }
+    if (v->attr == GX_VA_CLR0 || v->attr == GX_VA_CLR1) {
+        switch (v->comp_type) {
+        case GX_RGB565: case GX_RGBA4: return 2;
+        case GX_RGB8: case GX_RGBA6: return 3;
+        default: return 4;
+        }
+    }
+    return 0;
+}
+
+/* The position indices this shape's display list uses (owner[i] = part + 1) */
+static int geo_scan(u8* p, const VtxDesc* list, u8* owner, int part, int* count)
+{
+    int stride = 0, offset = -1, wide = 0, size;
+    const u8 *cursor, *end;
+    for (const VtxDesc* v = list; v->attr != GX_VA_NULL; ++v) {
+        if (!(size = attr_size(v))) {
+            return 0;
+        }
+        if (v->attr == GX_VA_POS) {
+            offset = stride;
+            wide = size == 2;
+        }
+        stride += size;
+    }
+    if (offset < 0 || POBJ_DISPLAY(p) == NULL) {
+        return 0;
+    }
+    cursor = POBJ_DISPLAY(p);
+    end = cursor + POBJ_N_DISPLAY(p) * 32;
+    while (cursor + 3 <= end && (*cursor & 0xf8) != 0) {
+        int n = (cursor[1] << 8) | cursor[2];
+        cursor += 3;
+        if (cursor + n * stride > end) {
+            return 0;
+        }
+        for (int i = 0; i < n; ++i, cursor += stride) {
+            int index = cursor[offset];
+            if (wide) {
+                index = (index << 8) | cursor[offset + 1];
+            }
+            if (index >= ROW_VERTS || (owner[index] && owner[index] != part + 1)) {
+                return 0;
+            }
+            owner[index] = (u8) (part + 1);
+            if (index + 1 > *count) {
+                *count = index + 1;
+            }
+        }
+    }
+    return 1;
+}
+
+/* geo: s_geo's index, or -1 the archive's own geometry (width 176) */
+static void geo_apply(Jobj* label, int geo, int width, int shift, f32 lift)
+{
+    Jobj *group, *kids[5], *parts[ROW_PARTS];
+    u8* p[ROW_PARTS];
+    VtxDesc* orig[ROW_PARTS];
+    const VtxDesc* pos = NULL;
+    RowGeo* g;
+    static f32 v[ROW_VERTS][3];
+    static u8 owner[ROW_VERTS];
+    f32 d, big = 0.0f;
+    int n = 0, i, k, count = 0, frac;
+    if (label == NULL || (group = label->parent) == NULL) {
+        return;
+    }
+    for (Jobj* j = group->child; j != NULL && n < 5; j = j->next) {
+        kids[n++] = j;
+    }
+    if (n < 5 || kids[1] != label) {
+        return;
+    }
+    parts[0] = kids[0]; /* plate, label, glow */
+    parts[1] = kids[1];
+    parts[2] = kids[3];
+    for (i = 0; i < ROW_PARTS; ++i) {
+        u8* dobj = DOBJ_OF(parts[i]);
+        u8* pobj;
+        if ((parts[i]->flags & (JOBJ_PTCL | JOBJ_SPLINE)) || dobj == NULL || DOBJ_NEXT(dobj) != NULL ||
+            (pobj = DOBJ_POBJ(dobj)) == NULL || POBJ_NEXT(pobj) != NULL || (POBJ_FLAGS(pobj) & (3 << 12)) ||
+            POBJ_VERTS(pobj) == NULL)
+        {
+            return;
+        }
+        p[i] = pobj;
+        orig[i] = geo_original(POBJ_VERTS(pobj), i);
+    }
+    /* The right-hand ring (joint 4) and the particle point (joint 10's child) */
+    set_x(kids[2], 5.95f);
+    if (kids[4]->child != NULL) {
+        set_x(kids[4]->child, 7.1f);
+    }
+    if (geo < 0) {
+        for (i = 0; i < ROW_PARTS; ++i) {
+            POBJ_VERTS(p[i]) = orig[i];
+        }
+        return;
+    }
+    g = &s_geo[geo];
+    for (i = 0; i < ROW_PARTS; ++i) {
+        const VtxDesc* a;
+        for (a = orig[i]; a->attr != GX_VA_NULL; ++a) {
+            if (a->attr == GX_VA_POS) {
+                break;
+            }
+        }
+        if (a->attr != GX_VA_POS || a->comp_type != GX_S16 || a->comp_cnt != GX_POS_XYZ || a->stride != 6 ||
+            a->vertex == NULL || (pos != NULL && pos->vertex != a->vertex))
+        {
+            return;
+        }
+        pos = a;
+    }
+    if (g->src == pos->vertex && g->width == width && g->shift == shift && g->lift == lift &&
+        POBJ_VERTS(p[0]) == g->list[0] && POBJ_VERTS(p[1]) == g->list[1] && POBJ_VERTS(p[2]) == g->list[2])
+    {
+        return; /* (this row has it already) */
+    }
+    memset(owner, 0, sizeof(owner));
+    for (i = 0; i < ROW_PARTS; ++i) {
+        if (!geo_scan(p[i], orig[i], owner, i, &count)) {
+            return;
+        }
+    }
+    if (g->src != pos->vertex || g->width != width || g->shift != shift || g->lift != lift) {
+        const u8* raw = pos->vertex;
+        const f32 unit = 1.0f / (f32) (1 << pos->frac);
+        d = (f32) shift * ROW_TEXEL;
+        for (k = 0; k < count; ++k) {
+            for (i = 0; i < 3; ++i) {
+                v[k][i] = (f32) (s16) ((raw[k * 6 + i * 2] << 8) | raw[k * 6 + i * 2 + 1]) * unit;
+            }
+            if (owner[k] == 2) { /* the label quad */
+                v[k][0] = v[k][0] * (f32) width / (f32) LABEL_W + d;
+                v[k][1] += lift * ROW_TEXEL;
+            }
+            for (i = 0; i < 3; ++i) {
+                if (v[k][i] > big) {
+                    big = v[k][i];
+                } else if (-v[k][i] > big) {
+                    big = -v[k][i];
+                }
+            }
+        }
+        /* the wider quad may need a smaller fraction: plate and glow are written again at it */
+        for (frac = pos->frac; frac > 0 && big * (f32) (1 << frac) > 32767.0f; --frac) {
+        }
+        for (k = 0; k < count; ++k) {
+            for (i = 0; i < 3; ++i) {
+                f32 f = v[k][i] * (f32) (1 << frac);
+                s16 q = (s16) (f < 0.0f ? f - 0.5f : f + 0.5f);
+                g->pos[k * 6 + i * 2] = (u8) ((u16) q >> 8);
+                g->pos[k * 6 + i * 2 + 1] = (u8) q;
+            }
+        }
+        DCFlushRange(g->pos, sizeof(g->pos));
+        GXInvalidateVtxCache();
+        for (i = 0; i < ROW_PARTS; ++i) {
+            const VtxDesc* a = orig[i];
+            for (k = 0; k < ROW_ATTRS - 1 && a[k].attr != GX_VA_NULL; ++k) {
+            }
+            if (a[k].attr != GX_VA_NULL) {
+                g->src = NULL;
+                return;
+            }
+            memcpy(g->list[i], a, (u32) (k + 1) * sizeof(*a));
+            for (k = 0; g->list[i][k].attr != GX_VA_NULL; ++k) {
+                if (g->list[i][k].attr == GX_VA_POS) {
+                    g->list[i][k].frac = (u8) frac;
+                    g->list[i][k].vertex = g->pos;
+                }
+            }
+        }
+        g->src = pos->vertex;
+        g->width = width;
+        g->shift = shift;
+        g->lift = lift;
+        OSReport("online: label quad %d is %d texels, centre %+d, lift %d/10 (%d positions, frac %d)\n", geo, width,
+                 shift, (int) (lift * 10.0f), count, frac);
+    }
+    for (i = 0; i < ROW_PARTS; ++i) {
+        g->orig[i] = orig[i];
+        POBJ_VERTS(p[i]) = g->list[i];
+    }
+}
+
+/* The label's texture, a 192-texel art (wide: 0 Unranked, 1 Both Unranked,
+ * 2 Slippi Unranked, 3 Ranked Doubles) in place of the archive's, or the
+ * archive's again (wide -1) */
+static void label_wide(Jobj* label, int wide)
+{
+    static const u8* const ART[4] = { ART_UN192_YOUGAME, ART_UN192_BOTH, ART_UN192_SLIPPI, ART_DBL192_RANKED };
+    for (u8* dobj = DOBJ_OF(label); dobj != NULL; dobj = DOBJ_NEXT(dobj)) {
+        if (DOBJ_MOBJ(dobj) == NULL) {
+            continue;
+        }
+        for (u8* tobj = MOBJ_TOBJ(DOBJ_MOBJ(dobj)); tobj != NULL; tobj = TOBJ_NEXT(tobj)) {
+            ImageDesc* original = TOBJ_IMAGE(tobj);
+            int ours = original >= &s_wide_image[0] && original < &s_wide_image[4];
+            if (wide < 0) {
+                if (ours && s_wide_from[original - s_wide_image] != NULL) {
+                    TOBJ_IMAGE(tobj) = s_wide_from[original - s_wide_image];
+                }
+                continue;
+            }
+            if (original == NULL || original == &s_wide_image[wide] ||
+                (!ours && (original->width != LABEL_W || original->height != LABEL_H || original->format != GX_TF_IA4)))
+            {
+                continue;
+            }
+            s_wide_from[wide] = ours ? s_wide_from[original - s_wide_image] : original;
+            s_wide_image[wide] = *original;
+            s_wide_image[wide].image_ptr = ART[wide];
+            s_wide_image[wide].width = WIDE_W;
+            TOBJ_IMAGE(tobj) = &s_wide_image[wide];
+        }
+    }
+}
+
+/* Each frame: the Online Play panel's rows as Melee Unlocked draws them */
+static void labels_frame(void* data, int page, int unranked)
+{
+    if (data == NULL || *(volatile u8*) data != MENU_KIND_ONLINE) {
+        return;
+    }
+    for (int opt = 0; opt < OPTS; opt++) {
+        Jobj* slot;
+        Jobj* label;
+        if ((u8) mn_80229938(MENU_KIND_ONLINE, opt) == 0) {
+            continue;
+        }
+        slot = MENU_TREE(data)[4 + mn_80229A04(MENU_KIND_ONLINE, opt)];
+        if (slot == NULL || slot->child == NULL || (label = part_of(slot->child, 3)) == NULL) {
+            continue;
+        }
+        switch (PAGE_SHOW[page][opt]) {
+        case SHOW_UNRANKED:
+            label_wide(label, unranked == 1 ? 0 : unranked == 2 ? 1 : 2);
+            geo_apply(label, GEO_UNRANKED, WIDE_W, 0, 0.0f);
+            break;
+        case SHOW_SQUAD:
+            geo_apply(label, GEO_SQUAD, WIDE_W, 0, 2.5f);
+            break;
+        case SHOW_RANKED:
+            if (page == 1 && s_ranked_doubles) { /* as wide as Unranked's */
+                label_wide(label, 3);
+                geo_apply(label, GEO_UNRANKED, WIDE_W, 0, 0.0f);
+                break;
+            }
+            label_wide(label, -1);
+            geo_apply(label, -1, LABEL_W, 0, 0.0f);
+            break;
+        default:
+            geo_apply(label, -1, LABEL_W, 0, 0.0f);
+            break;
+        }
+    }
 }
 
 /* ---- the page turn -------------------------------------------------------- */
@@ -714,7 +1084,7 @@ void melee_wii_online_scene(int kind)
 void melee_wii_online_switch_frame(void)
 {
     int page, unranked, opt;
-    u32 pressed;
+    u32 pressed, repeated;
     if (so_wii_provider() < 0) {
         return; /* not Slippi Online's game */
     }
@@ -730,6 +1100,7 @@ void melee_wii_online_switch_frame(void)
         s_notice = NULL; /* (the new row's description is the game's, written without it) */
     }
     pressed = 0;
+    repeated = 0;
     if (MAIN_MENU_COOLDOWN == 0) {
         /* the buttons pressed this frame on each connected controller
          * (HSD_PadCopyStatus; gm_1A36.c's slot 4 kept an old press, and an
@@ -737,12 +1108,21 @@ void melee_wii_online_switch_frame(void)
         for (u32 pad = 0; pad < 4; pad++) {
             if (PAD_ERR(pad) == 0) {
                 pressed |= PAD_TRIGGERED(pad);
+                repeated |= PAD_TRIGGERED(pad) | PAD_REPEATED(pad);
             }
         }
     }
+    if ((pressed & (PAD_A | PAD_START | PAD_B)) || (repeated & (PAD_UP | PAD_DOWN | PAD_STICK_UP | PAD_STICK_DOWN))) {
+        /* (Melee Unlocked's: no page turn or slider on a frame the menu has
+         * a confirm, a back or a move up or down) */
+        u32 keep = pressed & (PAD_A | PAD_START);
+        pressed = keep;
+        repeated = 0;
+    }
     if (s_settle > 0) {
         s_settle--;
-        pressed &= ~(PAD_Z | SLIDER_LEFT | SLIDER_RIGHT);
+        pressed &= ~(PAD_Z | PAD_L | PAD_R);
+        repeated = 0;
     }
     if (pressed & PAD_Z) {
         int to = !page;
@@ -765,18 +1145,18 @@ void melee_wii_online_switch_frame(void)
             notice(so_provider_refusal((SoSwitchResult) res));
         }
     } else if (opt < OPTS && PAGE_DOES[page][opt] == OPT_UNRANKED &&
-               ((pressed & SLIDER_LEFT) != 0) != ((pressed & SLIDER_RIGHT) != 0))
+               ((repeated & SLIDER_LEFT) || (pressed & PAD_L)) != ((repeated & SLIDER_RIGHT) || (pressed & PAD_R)))
     {
-        /* Left / right or L / R: YouGame | Both | Slippi, round from either
-         * end (Melee Unlocked's pages_unranked_step; its d-pad repeats when
-         * held, these are presses) */
+        /* YouGame | Both | Slippi, round from either end (Melee Unlocked's
+         * pages_unranked_step) */
         static const int ORDER[3] = { 1, 2, 0 };
         int at = unranked == 1 ? 0 : unranked == 2 ? 1 : 2;
-        int right = (pressed & SLIDER_RIGHT) != 0;
+        int right = (repeated & SLIDER_RIGHT) || (pressed & PAD_R);
         int to = ORDER[(at + (right ? 1 : 2)) % 3];
         int res = so_wii_set_unranked(to);
         if (res == 0) {
-            OSReport("online: Unranked slider (buttons %08x)\n", (unsigned) pressed);
+            OSReport("online: Unranked slider (buttons %08x, repeated %08x)\n", (unsigned) pressed,
+                     (unsigned) repeated);
             lbAudioAx_80024030(2);
             unranked = to;
             paint(page, unranked);
@@ -784,6 +1164,15 @@ void melee_wii_online_switch_frame(void)
         } else if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));
         }
+    } else if (opt < OPTS && page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED &&
+               ((repeated & (SLIDER_LEFT | SLIDER_RIGHT)) || (pressed & (PAD_L | PAD_R))))
+    {
+        /* Ranked | Ranked Doubles: either way flips it (Melee Unlocked's
+         * pages_doubles_step) */
+        s_ranked_doubles = !s_ranked_doubles;
+        OSReport("online: Ranked slider: %s\n", s_ranked_doubles ? "Ranked Doubles" : "Ranked");
+        lbAudioAx_80024030(2);
+        redescribe();
     } else if ((pressed & (PAD_A | PAD_START)) != 0 && opt < OPTS) {
         if (row_locked(page, opt)) {
             MAIN_MENU_COOLDOWN = 2; /* the screen's own code is not to see the button */
@@ -794,6 +1183,7 @@ void melee_wii_online_switch_frame(void)
         }
     }
     paint(page, unranked);
+    labels_frame(s_menu, page, unranked);
     arrows_show(s_menu, s_settle == 0);
     if (s_menu != NULL && MENU_DESCRIPTION(s_menu) != NULL && MENU_DESCRIPTION(s_menu) != s_described) {
         redescribe(); /* (a description made without the redirect) */

@@ -80,6 +80,14 @@ for k, v in WIDE.items():
     out.append('static const unsigned char %s[ART_LABEL_BYTES] __attribute__((aligned(32))) = {' % v)
     out.extend('    ' + ','.join('0x%02x' % c for c in art[i:i + 32]) + ',' for i in range(0, len(art), 32))
     out.append('};')
+# and as they are (192x32 IA4): online_switch.c widens the Unranked row's label quad as Melee Unlocked does
+# (mu_menu_label.c row_geo_apply) and shows these; the fitted ones above are only the archive's, the frame
+# before that
+out.append('#define ART_WIDE_W 192')
+out.append('#define ART_WIDE_BYTES (192 * 32)')
+grab('mu_online_label_art.h', {k: v.replace('ART_UN_', 'ART_UN192_') for k, v in WIDE.items()}, 192 * 32, 'ART_WIDE_BYTES')
+# Ranked's slider value Ranked Doubles (Melee Unlocked's MELEE_DOUBLES builds: every release since 0.9.990)
+grab('mu_online_label_art.h', {'mu_sst_dbl_ranked': 'ART_DBL192_RANKED'}, 192 * 32, 'ART_WIDE_BYTES')
 grab('mu_menu_heading_art.h', HEADS, 2688, 'ART_HEAD_BYTES')
 out.append('#endif')
 open(os.path.join(os.path.dirname(__file__), '../src/online_pages_art.h'), 'w').write('\n'.join(out) + '\n')

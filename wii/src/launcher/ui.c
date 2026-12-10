@@ -392,7 +392,7 @@ static void prepare_progress(const char* name, int done, int total, void* ctx)
 
 /* ---- the update check ---------------------------------------------------- */
 
-/* How long Check for updates waits for GitHub's answer (B gives up sooner) */
+/* How long Check for updates waits for the update page's answer (B gives up sooner) */
 #define UPDATE_WAIT_MS 30000
 
 /* The update screen: nothing else on it, its lines centred */
@@ -479,7 +479,7 @@ static void check_for_updates(void)
         }
         if (state == UPDATE_FAILED || elapsed >= UPDATE_WAIT_MS) {
             update_outcome("Could not check for updates", RED,
-                           state == UPDATE_FAILED ? update_error() : "GitHub did not answer in time.",
+                           state == UPDATE_FAILED ? update_error() : "The update page did not answer in time.",
                            "Press A to continue");
             return;
         }

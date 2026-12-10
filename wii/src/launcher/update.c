@@ -1,6 +1,6 @@
 /* The launcher's updates (see update.h).
  *
- * GitHub's API names the latest release, its zip and the zip's SHA-256
+ * The update page (MELEE_WII_UPDATE_URL, GitHub's API answer's shape) names the latest release, its zip and the zip's SHA-256
  * (https://api.github.com/repos/<repo>/releases/latest). Installing
  * downloads the zip over TLS (so_https.c), checks the SHA-256 and each
  * file's CRC-32, and writes the files where the zip puts them, as the
@@ -28,7 +28,7 @@
 #include "../slippi/so_socket.h"
 #include "bearssl.h"
 
-#define API_URL "https://api.github.com/repos/" MELEE_WII_UPDATE_REPO "/releases/latest"
+#define API_URL MELEE_WII_UPDATE_URL
 #define USER_AGENT "melee-wii/" MELEE_WII_VERSION
 #define ZIP_MAX (64u << 20)
 #define UPDATE_THREAD_PRIORITY 32
@@ -136,7 +136,7 @@ static u32 CheckThread(void* unused)
      * is noted as up: so_socket_ogc.c's own thread notes it for Slippi Online,
      * which this check runs before) */
     so_socket_note_net_up();
-    so_log("update: asking GitHub");
+    so_log("update: asking %s", API_URL);
     so_entropy_init();
     if (so_https_get(API_URL, "application/vnd.github+json", USER_AGENT, 1u << 20, &body, &len, NULL, NULL, error,
                      sizeof(error)) < 0)
@@ -146,11 +146,11 @@ static u32 CheckThread(void* unused)
     }
     if (read_release((const char*) body, len) < 0) {
         free(body);
-        failed("GitHub's answer has no release zip");
+        failed("The update page has no release zip");
         return 0;
     }
     free(body);
-    so_log("update: network up in %u ms, GitHub's answer %u ms after: latest %s", (unsigned) net_ms,
+    so_log("update: network up in %u ms, the answer %u ms after: latest %s", (unsigned) net_ms,
            (unsigned) (so_time_ms() - start - net_ms), s_version);
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
     return 0;

@@ -45,13 +45,17 @@ README = """Melee for the Wii {version}
 ========================
 
 Super Smash Bros. Melee (NTSC 1.02), decompiled and running natively on the
-Wii, with Slippi Online. Unofficial: NOT made by, affiliated with or endorsed by
-Nintendo or Project Slippi.
+Wii, with YouGame Online (Ranked, Unranked and Direct, with Melee Unlocked
+players on PC) and Slippi Online. Unofficial: NOT made by, affiliated with or
+endorsed by Nintendo, Project Slippi or YouGame.
+
+Step-by-step guide: https://melee-wii-yougame.pages.dev
 
 You need: a Wii with the Homebrew Channel, your own NTSC 1.02 Melee disc image
-(GALE01 revision 2, a plain .iso/.gcm), and for Slippi Online an internet
-connection set up in Wii Settings and a Slippi account (log in once with Slippi
-Launcher on your PC: https://slippi.gg).
+(GALE01 revision 2, a plain .iso/.gcm), an internet connection set up in Wii
+Settings, and a YouGame account (free, https://yougame.co). For Slippi Online
+also a Slippi account (log in once with Slippi Launcher on your PC:
+https://slippi.gg).
 
 1. Extract this zip onto the top of your Wii's SD card, so the card has
    apps/melee/boot.dol (it adds apps/melee and these two files; nothing else
@@ -59,12 +63,15 @@ Launcher on your PC: https://slippi.gg).
    its settings, saves and Slippi account on the drive it was started from.
 2. Put your disc image on the SD card or a USB drive as /apps/melee/game.iso
    (or /games/melee.iso).
-3. For Slippi Online: double-click "Copy my Slippi account (Melee).bat" on
+3. Start "Melee for the Wii" from the Homebrew Channel.
+4. YouGame: choose "YouGame account" in the launcher. A code shows on the TV:
+   on your phone or PC go to yougame.co/link, enter it and approve. The
+   launcher then shows the account it plays as.
+5. Choose "Online Play": YouGame's page (Ranked, Unranked...) opens; Z turns to
+   Slippi's. The first start makes Slippi's menus from your disc (a minute).
+6. For Slippi Online too: double-click "Copy my Slippi account (Melee).bat" on
    the drive you start Melee from (it copies your login from Slippi Launcher),
    or copy user.json into /apps/melee/slippi on that drive by hand.
-4. Start "Melee for the Wii" from the Homebrew Channel and pick Melee or
-   Slippi Online. The first Slippi Online start makes Slippi's menus from your
-   disc (a minute).
 
 Melee is the game as your disc has it (in widescreen on a Wii set to 16:9);
 Slippi's offline codes are in Settings, each off until you turn it on. On the

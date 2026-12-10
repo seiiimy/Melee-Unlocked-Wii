@@ -101,6 +101,20 @@
   turned into stick directions by the port; to check on a real Wii (else: d-pad and L/R only). Both was not searched
   (it would send the Dolphin test account to Slippi).
 
+## Round 10 (branch menu-pages-wip: Online Play exactly as Melee Unlocked's) — not verified yet
+- Labels "Unranked" / "Both Unranked" / "Slippi Unranked" (MU's 192-texel art fitted to the 176 row); YouGame page
+  Ranked, Unranked, Doubles, Friends, Squad Strike; Slippi page 4 rows (Slippi Direct, Slippi Unranked, Slippi Teams,
+  Slippi Party); "Z: Slippi" / "Z: YouGame" and notices in the description box (redirect fn_8022AFEC:mn_80229A7C;
+  MainMenuData from mn_8022B3A0's GObj_InitUserData, whose own description is inline); the extra line removed.
+- Z rebuilds the screen: mn_80229894 called with the screen's think gobj made HSD_GObj_CurrentInvokedProcGObj.
+- Seen in Dolphin (user's screenshots, 2026-12-09): after Z the old panel stayed under the new one (both drawn).
+  Cause: fn_8022AFEC slides a panel out only when its menu_kind differs from mn_804A04F0.cur_menu, and a page turn
+  keeps kind 8. Fix: the old panel's MainMenuData.menu_kind set to 0 before the rebuild. To check in Dolphin.
+- Input: the Online Play screen did not refresh gm_1A36.c's slot 4 (all pads), so an old press (Z, left/right) was
+  read again and again; now HSD_PadCopyStatus' trigger of connected pads (err 0). Inputs nobody pressed were also
+  seen while the PC was in use: to re-test with the PC idle. Once the screen went into character select after Z.
+- On YouGame's page "Slippi Unranked" is right after a left press (the slider is round, YouGame | Both | Slippi).
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

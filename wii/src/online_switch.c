@@ -442,6 +442,14 @@ static int rebuild(int page, int row)
         return -1;
     }
     set_lock(page);
+    /* The old panel leaves as on any change of screen: its proc (fn_8022AFEC)
+     * slides it out and frees it once its menu is not the current one, which
+     * a page turn (Online Play to Online Play) would never make it see: it
+     * stayed, drawn under the new one. Its MainMenuData.menu_kind, another
+     * screen's (the main menu's) */
+    if (s_menu != NULL && *(volatile u8*) s_menu == MENU_KIND_ONLINE) {
+        *(volatile u8*) s_menu = 0;
+    }
     current = CURRENT_PROC_GOBJ;
     CURRENT_PROC_GOBJ = gobj; /* (mn_80229894 frees the proc that calls it) */
     MAIN_MENU_ENTERING = page ? 0 : 1;

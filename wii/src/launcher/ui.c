@@ -297,7 +297,13 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
-    snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION);
+    /* (the check started with the launcher: a newer release is shown here) */
+    if (update_state() == UPDATE_AVAILABLE) {
+        snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "Version %s is out: press A to install it (you have " MELEE_WII_VERSION ")",
+                 update_version());
+    } else {
+        snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION);
+    }
     snprintf(sub[ITEM_EXIT], sizeof(sub[0]), " ");
 
     background(NULL);
@@ -992,6 +998,11 @@ int launcher_ui(LauncherSettings* s)
     s_mod_count = mods_scan(s_mods, MAX_MODS);
     s_mod_pick = 0;
     s_yg_signed_in = yg_account(s_yg_name, sizeof(s_yg_name));
+    /* Seimy 12-10: look for a newer release at start, in the background
+     * (below the launcher's priority: the menu is not held up). Nothing is
+     * installed by itself: Check for updates' line says a newer one is out,
+     * and choosing it installs it. */
+    update_check_start();
     for (int i = 0; i < s_mod_count; i++) {
         if (strcmp(s_mods[i].path, s->mod_path) == 0) {
             s_mod_pick = i;

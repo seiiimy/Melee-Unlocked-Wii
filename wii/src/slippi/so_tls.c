@@ -69,8 +69,10 @@ static int fetch_net_time(const char *host, u32 addr)
 	s32 sock = so_tcp_connect(addr, 80);
 	int n = 0, r, m;
 	u32 deadline = so_time_ms() + 5000;
-	if (sock < 0)
+	if (sock < 0) {
+		so_log("tls: no time from %s: connect %d", host, (int)sock);
 		return -1;
+	}
 	r = so_snprintf(req, sizeof(req), "HEAD / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host);
 	if (so_tcp_send(sock, req, (u32)r) < 0) {
 		so_tcp_close(sock);
@@ -91,13 +93,17 @@ static int fetch_net_time(const char *host, u32 addr)
 		if ((p[0] == '\n') && (p[1] == 'D' || p[1] == 'd') && (p[2] == 'a' || p[2] == 'A') && (p[3] == 't' || p[3] == 'T') &&
 		    (p[4] == 'e' || p[4] == 'E') && p[5] == ':')
 			break;
-	if (!*p)
+	if (!*p) {
+		so_log("tls: no time from %s: no Date in %d bytes (%.40s)", host, n, buf);
 		return -1;
+	}
 	p += 6;
 	while (*p == ' ')
 		p++;
-	if (strlen(p) < 25 || p[3] != ',' || !(m = month_of(p + 8)))
+	if (strlen(p) < 25 || p[3] != ',' || !(m = month_of(p + 8))) {
+		so_log("tls: no time from %s: Date %.30s", host, p);
 		return -1;
+	}
 	{
 		u32 day = (u32)so_parse_long(p + 5, NULL), y = (u32)so_parse_long(p + 12, NULL);
 		u32 hh = (u32)so_parse_long(p + 17, NULL), mm = (u32)so_parse_long(p + 20, NULL), ss = (u32)so_parse_long(p + 23, NULL);

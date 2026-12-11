@@ -8,6 +8,7 @@
 
 #include "so_ygws.h"
 #include "so_json.h"
+#include "so_logsend.h"
 #include "so_platform.h"
 #include "so_socket.h"
 #include "so_tls.h"
@@ -94,6 +95,7 @@ static void fail(u32 id, const char *text)
 	}
 	so_mutex_unlock(&s_lock);
 	so_log("yg: %s", text);
+	so_logsend_trigger(text);
 }
 
 static void nap(u32 id, u32 ms)

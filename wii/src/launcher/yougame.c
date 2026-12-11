@@ -4,6 +4,7 @@
  * approves it on a phone or PC at yougame.co/link. The sign-in is kept in
  * /apps/melee/slippi/yougame.json with the account's name. */
 
+#include "update.h"
 #include "yougame.h"
 
 #include <gccore.h>
@@ -34,6 +35,7 @@ static u32 SigninThread(void* unused)
 {
     SoYgwsParams p;
     (void) unused;
+    update_wait(20000); /* (the start's update check brings the network up: never two net_init at once) */
     for (int tries = 0;; tries++) {
         if (net_init() >= 0) {
             break;

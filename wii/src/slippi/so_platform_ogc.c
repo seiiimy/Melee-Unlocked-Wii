@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <gccore.h>
 #include <ogc/cond.h>
+#include <ogc/irq.h>
 #include <malloc.h>
 #include <ogc/isfs.h>
 #include <ogc/lwp_watchdog.h>
@@ -255,6 +256,41 @@ int so_set_main_thread_priority(int priority)
 
 void melee_wii_log_point(void); /* wii/src/main.c */
 
+/* The last lines, for so_logsend.c (a ring, kept with interrupts off for
+ * the copy: so_log is called from every thread) */
+#define TAIL_SIZE (16 * 1024)
+static char s_tail[TAIL_SIZE];
+static u32 s_tail_pos, s_tail_wrapped;
+
+static void tail_add(const char* line)
+{
+    u32 n = (u32) strlen(line), i, level = IRQ_Disable();
+    for (i = 0; i <= n; i++) {
+        s_tail[s_tail_pos++] = i < n ? line[i] : '\n';
+        if (s_tail_pos == TAIL_SIZE) {
+            s_tail_pos = 0;
+            s_tail_wrapped = 1;
+        }
+    }
+    IRQ_Restore(level);
+}
+
+int so_log_tail(char* out, int size)
+{
+    u32 len, first, level = IRQ_Disable();
+    len = s_tail_wrapped ? TAIL_SIZE : s_tail_pos;
+    if (len > (u32) size - 1) {
+        len = (u32) size - 1;
+    }
+    first = (s_tail_pos + TAIL_SIZE - len) % TAIL_SIZE;
+    for (u32 i = 0; i < len; i++) {
+        out[i] = s_tail[(first + i) % TAIL_SIZE];
+    }
+    IRQ_Restore(level);
+    out[len] = '\0';
+    return (int) len;
+}
+
 void so_log(const char* fmt, ...)
 {
     char line[256];
@@ -262,6 +298,7 @@ void so_log(const char* fmt, ...)
     va_start(ap, fmt);
     so_vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    tail_add(line);
     wl_log_write(WL_LOG_LEVEL_INFO, "slippi", "%s", line);
     melee_wii_log_point();
     so_gamelog_event('L', 0);

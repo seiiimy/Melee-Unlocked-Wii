@@ -249,7 +249,7 @@ static int row_slider(int page, int opt)
     if (opt < 0 || opt >= OPTS) {
         return 0;
     }
-    return PAGE_DOES[page][opt] == OPT_UNRANKED || (page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED);
+    return page == 1 && (PAGE_DOES[page][opt] == OPT_UNRANKED || PAGE_SHOW[page][opt] == SHOW_RANKED); /* (Slippi's page has no sliders) */
 }
 
 /* ---- the labels and the heading ----------------------------------------- */
@@ -1147,7 +1147,7 @@ void melee_wii_online_switch_frame(void)
         if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));
         }
-    } else if (opt < OPTS && PAGE_SHOW[page][opt] == SHOW_UNRANKED &&
+    } else if (opt < OPTS && page == 1 && PAGE_SHOW[page][opt] == SHOW_UNRANKED &&
                ((repeated & SLIDER_LEFT) || (pressed & PAD_L)) != ((repeated & SLIDER_RIGHT) || (pressed & PAD_R)))
     {
         /* YouGame | Both | Slippi, round from either end (Melee Unlocked's

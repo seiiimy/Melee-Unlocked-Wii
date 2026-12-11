@@ -73,6 +73,12 @@ s32 so_thread_start(u32 (*entry)(void *), void *arg, void *stack_top, u32 stack_
 	return 1;
 }
 
+/* so_logsend.c is the Wii's only: no log is sent from the host tests */
+void so_logsend_trigger(const char *why)
+{
+	(void)why;
+}
+
 void so_log(const char *fmt, ...)
 {
 	char line[512];

@@ -3,6 +3,7 @@
  * the game's information with a check of the disc image, and what Slippi
  * Online needs on its first start (its menu files, made from the disc). */
 
+#include "../slippi/so_logsend.h"
 #include <gccore.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -544,10 +545,25 @@ static void yougame_account(void)
             gfx_wait_frame();
         }
     }
+    u32 connecting_since = 0;
     yg_signin_start();
     for (;;) {
         int state = yg_signin_poll(text, sizeof(text));
         unsigned int in = input_poll();
+        /* Seimy 12-11: stuck on "Connecting" after approving, with no error and so no log: after a minute
+         * without the code or an answer, stop, say so and send the log */
+        if (state == YG_CODE || state == YG_DONE || state == YG_FAILED) {
+            connecting_since = 0;
+        } else if (connecting_since == 0) {
+            connecting_since = so_time_ms() ? so_time_ms() : 1;
+        } else if (so_time_ms() - connecting_since > 60000) {
+            connecting_since = 0;
+            so_log("yg: the sign-in screen waited a minute on \"Connecting\" (state %d): stopped", state);
+            yg_signin_cancel();
+            so_logsend_trigger("YouGame sign-in stuck on Connecting");
+            update_outcome("YouGame sign-in", RED, "YouGame didn't answer. Try again in a moment.", "Press A to continue");
+            return;
+        }
         if (in & IN_B) {
             yg_signin_cancel();
             return;

@@ -4,6 +4,7 @@
  * which this follows; byte layouts are in docs/EXI_DEVICE_SPEC.md (repository root).
  */
 #define SO_FILE_ID "exi"
+#include "so_logsend.h"
 #include "so_exi.h"
 #include "so_gamelog.h"
 #include "so_rollback.h"
@@ -2202,6 +2203,7 @@ void so_exi_write(const u8 *request, u32 dma_len)
 			so_ygws_ranked_game_end(&g);
 		}
 		log_game();	/* the game is over */
+		so_logsend_trigger("online game over");	/* ping, delay and rollbacks of the game, for lag reports */
 		break;
 	case CMD_REPORT_SET_COMPLETE:
 		/* YouGame Ranked: the codeset's own end of the set (C2), as Melee

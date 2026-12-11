@@ -84,6 +84,32 @@ int main(void)
 	so_suggest_on_suggestion(0, 601, 9999, a);
 	so_suggest_fill(0, 599, 0, a, out);
 	CHECK(out[1][0] == 0x01, "honest: still used");
+	/* sending: only changes that can start an action, only while on */
+	{
+		u8 p0[8] = {0}, p1[8] = {0}, got[8];
+		u32 seq = 0;
+		so_suggest_set_sending(0);
+		p1[0] = 0x01;	/* A */
+		so_suggest_poll_pad(p0);
+		so_suggest_poll_pad(p1);
+		CHECK(!so_suggest_take(got, &seq), "send off: nothing");
+		so_suggest_set_sending(1);
+		so_suggest_poll_pad(p0);
+		so_suggest_poll_pad(p0);
+		CHECK(!so_suggest_take(got, &seq), "send: no change, nothing");
+		so_suggest_poll_pad(p1);
+		CHECK(so_suggest_take(got, &seq) && got[0] == 0x01 && seq == 1, "send: A press");
+		CHECK(!so_suggest_take(got, &seq), "send: taken once");
+		memset(p1, 0, 8);
+		p1[2] = 100;	/* control stick to dash right */
+		so_suggest_poll_pad(p1);
+		CHECK(so_suggest_take(got, &seq) && (s8)got[2] == 100 && seq == 2, "send: dash crossing");
+		p1[2] = 10;	/* back toward the middle: not sent */
+		so_suggest_poll_pad(p1);
+		CHECK(!so_suggest_take(got, &seq), "send: moving back out, nothing");
+		CHECK(so_suggest_meaningful(p0, p0) == 0, "meaningful: same");
+		so_suggest_set_sending(0);
+	}
 	so_suggest_log();
 	printf("yg_suggest_test: %s\n", fails ? "FAILED" : "ok");
 	return fails != 0;

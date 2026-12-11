@@ -29,6 +29,20 @@ void so_suggest_on_input(int remote, s32 frame, const u8 pad[SO_SUGGEST_PAD]);
  * `latest` (the latest received report) unless a suggestion applies. */
 void so_suggest_fill(int remote, s32 latest_frame, int disconnected, const u8 latest[SO_SUGGEST_REPORT],
 	u8 out[SO_SUGGEST_FRAMES][SO_SUGGEST_REPORT]);
+/* Sending this Wii's own (wii/src/pad.c reads the controller at each of
+ * the game's polls, twice a frame): */
+/* on while an online session with Early inputs runs */
+void so_suggest_set_sending(int on);
+int so_suggest_sending(void);
+/* From the controller poll's interrupt: the local player's 8 pad bytes. A
+ * change that can start an action (Slippi's rules) is kept for sending. No
+ * locks: safe in an interrupt. */
+void so_suggest_poll_pad(const u8 pad[SO_SUGGEST_PAD]);
+/* From the network thread: the newest change not sent yet, with its
+ * sequence number; 0 when there is none */
+int so_suggest_take(u8 pad[SO_SUGGEST_PAD], u32 *seq);
+/* Whether these two pads differ in a way that can start an action */
+int so_suggest_meaningful(const u8 prev[SO_SUGGEST_PAD], const u8 next[SO_SUGGEST_PAD]);
 /* For the end-of-game log line */
 void so_suggest_log(void);
 

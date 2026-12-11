@@ -2211,6 +2211,11 @@ void so_exi_write(const u8 *request, u32 dma_len)
 		}
 		log_game();	/* the game is over */
 		so_suggest_log();
+		if (so_suggest_sending()) {
+			SoNpStats st;
+			so_np_stats(&st);
+			so_log("suggest: this Wii sent %u mid-frame inputs this game", (unsigned)st.suggestions_sent);
+		}
 		so_suggest_end();
 		so_logsend_trigger("online game over");	/* ping, delay and rollbacks of the game, for lag reports */
 		break;

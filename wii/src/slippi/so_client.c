@@ -7,6 +7,7 @@
  * ticket unless its port is forced, the port stays the same for the session.
  */
 #define SO_FILE_ID "client"
+#include "so_suggest.h"
 #include "so_client.h"
 #include "so_alloc.h"
 #include "so_diag.h"
@@ -519,6 +520,8 @@ static u32 NetworkThread(void *unused)
 			wait = so_np_wait_hint_us(SERVICE_US);
 		if (c.pads_held && wait > PAD_HOLD_CHECK_US)
 			wait = PAD_HOLD_CHECK_US;	/* also woken when the socket's queue empties */
+		if (so_suggest_sending() && wait > 1000)
+			wait = 1000;	/* Early inputs: a mid-frame change goes out within a millisecond */
 		SO_TRACE(SO_THREAD_NET);
 		if (wait)
 			so_event_wait(&c.wake, wait);

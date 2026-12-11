@@ -82,6 +82,7 @@ typedef struct {
 	u32 acks_sent, acks_received;
 	u32 resends;	/* pad packets sent without a new pad */
 	u32 suggestions_ignored;	/* 3.7.0 input suggestions (0x87) */
+	u32 suggestions_sent;	/* this Wii's own (Early inputs) */
 	u32 test_dropped;
 } SoNpStats;
 

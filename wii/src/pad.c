@@ -205,6 +205,8 @@ static void load_script(void)
     OSReport("PAD: controller 1 plays %s (%u steps)\n", SCRIPT_PATH, (unsigned) s_steps);
 }
 
+static void apply_step(PADStatus* pad);
+
 static void play_script(PADStatus* status)
 {
     u32 frame = VIGetRetraceCount();
@@ -231,8 +233,14 @@ static void play_script(PADStatus* status)
             break;
         }
     }
+    apply_step(&status[0]);
+}
+
+/* the script's current step on controller 1 (also what Early inputs' poll
+ * sees in the tests) */
+static void apply_step(PADStatus* pad)
+{
     const Step* step = &s_current;
-    PADStatus* pad = &status[0];
     if (pad->err != PAD_ERR_NONE) {
         memset(pad, 0, sizeof(*pad));
         pad->err = PAD_ERR_NONE;
@@ -303,9 +311,67 @@ static u32 classic_ports(PADStatus* status)
     return present;
 }
 
+/* ---- Early inputs ---------------------------------------------------------
+ * With the launcher's Early inputs on, online: the controllers are read at
+ * each of the game's polls (two a frame, every 11 ms), right as the poll
+ * completes, and the game's own read takes that result, so both see the same
+ * data and nothing is read twice. The local player's newest state goes to
+ * slippi/so_suggest.c, which keeps a change that can start an action for the
+ * network thread to send as 3.7.0's input suggestion (mid-frame, half a frame
+ * before the game would send it). Off: nothing here runs. */
+int so_wii_early_inputs(void) __attribute__((weak));
+void so_suggest_poll_pad(const unsigned char* pad) __attribute__((weak));
+static PADStatus s_early[PAD_MAX_CONTROLLERS];
+static u32 s_early_r;
+static volatile int s_early_new;
+static int s_early_on, s_early_checked;
+
+static void early_poll(uint32_t irq, void* ctx)
+{
+    (void) irq;
+    (void) ctx;
+    s_early_r = PAD_Read(s_early);
+    s_early_new = 1;
+    if (so_suggest_poll_pad != NULL && s_steps != 0) {
+        PADStatus scripted = s_early[0]; /* tests: the script plays controller 1 */
+        apply_step(&scripted);
+        so_suggest_poll_pad((const unsigned char*) &scripted);
+    } else if (so_suggest_poll_pad != NULL) {
+        for (int chan = 0; chan < PAD_MAX_CONTROLLERS; chan++) {
+            if (s_early[chan].err == PAD_ERR_NONE) { /* the first connected controller: the local player's */
+                so_suggest_poll_pad((const unsigned char*) &s_early[chan]);
+                break;
+            }
+        }
+    }
+}
+
+static u32 read_pads(PADStatus* status)
+{
+    if (!s_early_checked) {
+        s_early_checked = 1;
+        if (so_wii_early_inputs != NULL && so_wii_early_inputs()) {
+            s_early_on = SIRegisterPollingHandler((__OSInterruptHandler) early_poll);
+            OSReport("pad: Early inputs: the controllers are read at each poll%s\n", s_early_on ? "" : " (NOT: no handler slot)");
+        }
+    }
+    if (s_early_on) {
+        BOOL enabled = OSDisableInterrupts();
+        if (s_early_new) {
+            u32 r = s_early_r;
+            memcpy(status, s_early, sizeof(s_early));
+            s_early_new = 0;
+            OSRestoreInterrupts(enabled);
+            return r;
+        }
+        OSRestoreInterrupts(enabled);
+    }
+    return PAD_Read(status);
+}
+
 u32 PADRead(PADStatus* status)
 {
-    u32 r = PAD_Read(status);
+    u32 r = read_pads(status);
     r |= classic_ports(status);
     if (s_steps != 0) {
         play_script(status);

@@ -86,6 +86,7 @@ typedef struct {
 
 	/* game */
 	int game_started;
+	s32 last_pad_frame;	/* the newest pad frame sent (Early inputs stamps the one after) */
 	SoLocalPads local_pads;
 	SoRemotePads remote_pads[SO_REMOTE_MAX];
 	SoAckTimers ack_timers[SO_REMOTE_MAX];
@@ -263,7 +264,7 @@ static void ack_pad(ENetPeer *peer, s32 frame, u64 now_us)
  * and acks go unsequenced on channel 1; everything else reliable on 0. */
 static void send_all(const u8 *data, u32 len)
 {
-	int unreliable = data[0] == MSG_PAD || data[0] == MSG_PAD_ACK, i;
+	int unreliable = data[0] == MSG_PAD || data[0] == MSG_PAD_ACK || data[0] == MSG_PAD_SUGGESTION, i;
 	for (i = 0; i < np->remote_count; i++) {
 		Connection *c;
 		if (!np->server[i])
@@ -963,12 +964,35 @@ int so_np_start(const SoMatchResult *match, u16 port, const SoConfig *config)
 	return 0;
 }
 
+/* Early inputs: this Wii's newest mid-frame change (wii/src/pad.c, read at
+ * the game's controller polls) as 3.7.0's input suggestion: port, the pad
+ * frame it first applies to (the one after the newest sent), its sequence
+ * and the 8 pad bytes. Only predictions for the others: the real input still
+ * decides every frame. */
+static int can_send_pads(void);
+
+static void send_suggestion(void)
+{
+	u8 msg[18], pad[SO_SUGGEST_PAD];
+	u32 seq;
+	if (!so_suggest_take(pad, &seq) || !can_send_pads() || !np->game_started)
+		return;
+	msg[0] = MSG_PAD_SUGGESTION;
+	msg[1] = np->local_idx;
+	so_put_u32(msg + 2, (u32)(np->last_pad_frame + 1));
+	so_put_u32(msg + 6, seq);
+	memcpy(msg + 10, pad, SO_SUGGEST_PAD);
+	send_all(msg, sizeof(msg));
+	np->stats.suggestions_sent++;
+}
+
 void so_np_poll(void)
 {
 	ENetEvent event;
 	int i, all;
 	if (!np || !np->host)
 		return;
+	send_suggestion();
 	while (enet_host_service(np->host, &event, 0) > 0) {
 		switch (event.type) {
 		case ENET_EVENT_TYPE_CONNECT:
@@ -1155,6 +1179,7 @@ void so_np_send_pads(void)
 	if (len <= 0)
 		return;
 	frame = so_local_pads_newest(&np->local_pads)->frame;
+	np->last_pad_frame = frame;
 
 	if (np->drop_pct && so_random() % 100 < np->drop_pct)
 		np->stats.test_dropped++;	/* tests: lose this packet on purpose */

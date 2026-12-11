@@ -238,6 +238,13 @@ const SoWiiSettings* so_wii_settings(void)
     return s_settings;
 }
 
+/* wii/src/pad.c: Early inputs in this online session (the controller is then
+ * read at each of the game's polls) */
+int so_wii_early_inputs(void)
+{
+    return s_settings != NULL && s_settings->online && s_settings->early_inputs;
+}
+
 int so_wii_rumble(void)
 {
     const SoConfig* config;

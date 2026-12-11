@@ -239,6 +239,14 @@ static struct {
 	} game;
 	int initialised;
 
+	/* CMD_OVERWRITE_SELECTIONS: Ranked's GameSetup result (stage + each
+	 * port's character and colour), applied by port over the picks the
+	 * players sent, as Melee Unlocked's g_overwrite_selections. Kept until
+	 * the connection is cleaned up. */
+	u8 ow_count;
+	u8 ow_char[4], ow_color[4];
+	u16 ow_stage;
+
 	SoExiStats stats;
 } x;
 
@@ -350,6 +358,7 @@ static void cleanup(void)
 	if (client_up())
 		so_client_cancel();
 	reset_selections(&x.local_sel);
+	x.ow_count = 0;
 	x.pool_count = 0;
 	x.have_client = 0;
 	x.sent_chat = 0;
@@ -1199,11 +1208,31 @@ static u32 build_game(int remotes, u8 *alt_out)
 	u32 rng;
 	int i, j, teams = x.mode == SO_MODE_TEAMS;
 
+	SoSelections ow[SO_REMOTE_MAX + 1];
+
 	selections_by_port(by_port, remotes);
 	picker = stage_picker(by_port, remotes);
 	if (picker) {
 		stage = picker->stage_id;
 		alt = picker->alt_stage_mode;
+	}
+	/* Ranked's GameSetup picks win over the menu's (Melee Unlocked applies
+	 * them the same way: the n-th entry to the n-th port) */
+	for (i = 0; i < x.ow_count && i <= remotes; i++) {
+		if (!by_port[i])
+			continue;
+		ow[i] = *by_port[i];
+		ow[i].character_id = x.ow_char[i];
+		ow[i].character_color = x.ow_color[i];
+		ow[i].stage_id = x.ow_stage;
+		by_port[i] = &ow[i];
+	}
+	if (x.ow_count) {
+		static u16 logged = 0xFFFF;
+		stage = x.ow_stage;
+		if (logged != stage)
+			so_log("exi: GameSetup's picks: stage %u", (unsigned)stage);
+		logged = stage;
 	}
 	rng = so_np_is_decider() ? lps->rng_offset : so_np_remote_selections(0)->rng_offset;
 
@@ -1983,8 +2012,41 @@ void so_exi_write(const u8 *request, u32 dma_len)
 	case CMD_FETCH_CODE_SUGGESTION:
 		on_code_suggestion(request);
 		break;
-	case CMD_GP_FETCH_STEP:
-		answer(6);	/* not found (Ranked only) */
+	case CMD_GP_FETCH_STEP: {
+		/* Ranked's GameSetup (striking, counterpicks): the opponent's step, as
+		 * Melee Unlocked and Slippi Dolphin answer it: found, 0, character,
+		 * colour, the two stage bytes; all 0 while it has not come */
+		u8 *r = answer(6);
+		SoGamePrepStep s;
+		if (r != NULL && client_up()) {
+			so_client_lock();
+			if (so_np_game_prep_results(request[1], &s) == 0) {
+				r[0] = 1;
+				r[1] = 0;
+				r[2] = s.char_selection;
+				r[3] = s.char_color_selection;
+				r[4] = s.stage_selections[0];
+				r[5] = s.stage_selections[1];
+			}
+			so_client_unlock();
+		}
+		break;
+	}
+	case CMD_GP_COMPLETE_STEP:
+		/* this player's GameSetup step, to the opponent; YouGame Ranked keeps
+		 * the set's pair for it (Melee Unlocked's ranked_game_setup) */
+		if (client_up()) {
+			SoGamePrepStep s;
+			s.step_idx = request[1];
+			s.char_selection = request[2];
+			s.char_color_selection = request[3];
+			s.stage_selections[0] = request[4];
+			s.stage_selections[1] = request[5];
+			so_client_lock();
+			so_np_send_game_prep_step(&s);
+			so_client_unlock();
+			so_ygws_ranked_game_setup();
+		}
 		break;
 	case CMD_GET_PLAYER_SETTINGS:
 		on_player_settings();
@@ -2141,13 +2203,35 @@ void so_exi_write(const u8 *request, u32 dma_len)
 		}
 		log_game();	/* the game is over */
 		break;
+	case CMD_REPORT_SET_COMPLETE:
+		/* YouGame Ranked: the codeset's own end of the set (C2), as Melee
+		 * Unlocked's ranked_set_complete: never a winner by itself */
+		so_ygws_ranked_complete(request[1]);
+		break;
+	case CMD_REPORT_MATCH_STATUS_UPDATE:
+		/* status 40: this player left the set (Melee Unlocked's ranked_match_status) */
+		if (request[1] == 40)
+			so_ygws_ranked_quit();
+		break;
 	case CMD_OPEN_LOGIN:
 	case CMD_LOGOUT:
 	case CMD_UPDATE:
-	case CMD_OVERWRITE_SELECTIONS:
-	case CMD_GP_COMPLETE_STEP:
-	case CMD_REPORT_SET_COMPLETE:
-	case CMD_REPORT_MATCH_STATUS_UPDATE:
+		break;
+	case CMD_OVERWRITE_SELECTIONS: {
+		const u8 *p = request + 1;
+		int i;
+		x.ow_count = 0;
+		x.ow_stage = so_get_u16(p);
+		for (i = 0; i < 4; i++) {
+			const u8 *c = p + 2 + i * 3;
+			if (!c[0])
+				continue;
+			x.ow_char[x.ow_count] = c[1];
+			x.ow_color[x.ow_count] = c[2];
+			x.ow_count++;
+		}
+		break;
+	}
 	case CMD_PLAY_MUSIC:
 	case CMD_STOP_MUSIC:
 	case CMD_CHANGE_MUSIC_VOLUME:

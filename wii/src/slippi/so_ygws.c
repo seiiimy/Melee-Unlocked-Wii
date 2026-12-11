@@ -1270,6 +1270,27 @@ void so_ygws_ranked_quit(void)
 	so_mutex_unlock(&s_lock);
 }
 
+void so_ygws_ranked_game_setup(void)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_set_game_setup(&s_set);
+	so_mutex_unlock(&s_lock);
+}
+
+void so_ygws_ranked_complete(int end_mode)
+{
+	if (!s_started)
+		return;
+	so_mutex_lock(&s_lock);
+	if (s_ranked)
+		so_ygr_complete(&s_set, end_mode);
+	so_mutex_unlock(&s_lock);
+	so_log("yg: ranked: the game's set ended (C2, mode %d)", end_mode);
+}
+
 void so_ygws_ranked_lost(void)
 {
 	if (!s_started)

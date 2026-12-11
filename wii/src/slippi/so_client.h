@@ -53,9 +53,6 @@ int so_client_switch_provider(int provider);
  * service Unranked searches, whatever the page; reset by a page turn. Same
  * results as so_client_switch_provider. */
 int so_client_unranked_provider(void);
-/* The Online Play page's press: 1 for YouGame's Ranked row (its search
- * plays Unranked's screens as a YouGame Ranked set), 0 for any other. */
-void so_client_set_yg_ranked(int on);
 int so_client_set_unranked(int provider);
 
 /* True when Melee should run Slippi's online codeset (through Slippi's

@@ -132,9 +132,8 @@ static const u8 PAGE_SHOW[2][OPTS] = {
 };
 static const u8 PAGE_DOES[2][OPTS] = {
     /* Slippi */ { OPT_RANKED, OPT_DIRECT, OPT_UNRANKED, OPT_TEAMS, OPT_PARTY },
-    /* YouGame: Ranked plays Unranked's screens (Melee Unlocked's Ranked v1),
-     * so_client_set_yg_ranked says it was Ranked */
-    /* YouGame */ { OPT_UNRANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
+    /* YouGame: Ranked is the codeset's own Ranked (its GameSetup between games), as Melee Unlocked's */
+    /* YouGame */ { OPT_RANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
 };
 static const u8 PAGE_LOCK[2] = { 0x01, 0x00 }; /* mn_80229938's mask: Slippi's page has no Ranked */
 /* Z: the option the cursor goes to on the other page, Melee Unlocked's
@@ -1178,7 +1177,6 @@ void melee_wii_online_switch_frame(void)
         lbAudioAx_80024030(2);
         redescribe();
     } else if ((pressed & (PAD_A | PAD_START)) != 0 && opt < OPTS) {
-        so_wii_set_yg_ranked(page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED && !s_ranked_doubles);
         if (row_locked(page, opt)) {
             MAIN_MENU_COOLDOWN = 2; /* the screen's own code is not to see the button */
             lbAudioAx_80024030(0);

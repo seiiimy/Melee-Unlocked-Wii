@@ -405,17 +405,17 @@ int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServer
 	strlcpy(yg.params.system, config->yg_system, sizeof(yg.params.system));
 	yg.params.guest = config->yg_guest;
 	strlcpy(yg.params.compat, config->yg_compat, sizeof(yg.params.compat));
-	/* Ranked plays Unranked's screens (as Melee Unlocked's Ranked v1): the
-	 * game asks for Unranked, the Online Play page said Ranked */
-	yg.params.ranked = search->mode == SO_MODE_UNRANKED && config->yg_ranked;
+	/* Ranked: the codeset's own Ranked (its GameSetup between games), one
+	 * best-of-3 set per room, as Melee Unlocked plays it */
+	yg.params.ranked = search->mode == SO_MODE_RANKED;
 	if (search->mode == SO_MODE_DIRECT) {
 		so_yg_code_ascii(search->connect_code, search->connect_code_len, yg.params.direct, sizeof(yg.params.direct));
 		if (!yg.params.direct[0]) {
 			fail("YouGame Direct needs a code of letters, numbers and #");
 			return 0;
 		}
-	} else if (search->mode != SO_MODE_UNRANKED) {
-		fail("YouGame plays Unranked and Direct for now");
+	} else if (search->mode != SO_MODE_UNRANKED && search->mode != SO_MODE_RANKED) {
+		fail("YouGame plays Ranked, Unranked and Direct for now");
 		return 0;
 	}
 	do

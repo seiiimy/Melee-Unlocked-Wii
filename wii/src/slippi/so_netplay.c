@@ -1283,6 +1283,8 @@ int so_np_connection_selected(void)
 void so_np_send_game_prep_step(const SoGamePrepStep *s)
 {
 	u8 p[6];
+	if (!np || !np->host)
+		return;
 	p[0] = MSG_GAME_PREP_STEP;
 	p[1] = s->step_idx;
 	p[2] = s->char_selection;
@@ -1294,6 +1296,8 @@ void so_np_send_game_prep_step(const SoGamePrepStep *s)
 
 int so_np_game_prep_results(u8 step_idx, SoGamePrepStep *out)
 {
+	if (!np)
+		return -1;
 	/* GetGamePrepResults: discard older steps until the wanted one. */
 	while (np->prep_count > 0) {
 		SoGamePrepStep *s = &np->prep[np->prep_head];

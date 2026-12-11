@@ -201,11 +201,12 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   sides agree to the room relay: the match's datagrams ride the room's connection, slower but
   playable. Room keys as Melee Unlocked's releases make them (Squad Strike builds: `-sq`):
   `mu-any-p2-sq` (Unranked, Direct), `mu-any-p2-rb58b00f4-sq` (Ranked).
-- **Ranked:** YouGame's Ranked row plays a best-of-3 set on Unranked's screens, as Melee
-  Unlocked's Ranked v1 (`so_yg_ranked.c`, its Set translated): each game's start and result go to
-  the room, the room settles a game when both report the same, and the set's result and rating
-  come from YouGame ("Set won - 2:1, rating 1000 -> 1016" in the error box after it). Leaving a
-  set before its end concedes it. Ranked Doubles is not on the Wii yet.
+- **Ranked:** YouGame's Ranked row plays Slippi's own Ranked screens (its GameSetup between games,
+  whose steps now go to the opponent: `CMD_GP_COMPLETE_STEP` / `CMD_GP_FETCH_STEP`), a best-of-3
+  set as Melee Unlocked plays it (`so_yg_ranked.c`, its Set translated): each game's start and
+  result go to the room, the room settles a game when both report the same, and the set's result
+  and rating come from YouGame ("Set won - 2:1, rating 1000 -> 1016" in the error box after it).
+  Leaving a set before its end concedes it. Ranked Doubles is not on the Wii yet.
 - **Melee Unlocked's chat and DEV tag:** the Wii sends Melee Unlocked's build message in a YouGame
   match (with Ranked's rules digest, which Melee Unlocked requires), so a Melee Unlocked player's
   typed lines reach it and show in Slippi's chat box. Quick chat from the Wii reaches them as

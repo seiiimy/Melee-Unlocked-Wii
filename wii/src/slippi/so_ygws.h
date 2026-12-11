@@ -94,6 +94,9 @@ void so_ygws_report(int ok, const char *via, u32 ms);
 void so_ygws_ranked_game_start(const char *key);
 void so_ygws_ranked_game_end(const SoYgrGame *g);
 void so_ygws_ranked_quit(void);
+/* The codeset's GameSetup ran (a step); its C2 (REPORT_SET_COMPLETE). */
+void so_ygws_ranked_game_setup(void);
+void so_ygws_ranked_complete(int end_mode);
 void so_ygws_ranked_lost(void);
 /* 1 in a Ranked session (`score` "Game 2 - 1:0"...), else 0; `over` 1 once
  * the set has its final or the room ended it. */

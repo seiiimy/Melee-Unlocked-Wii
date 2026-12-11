@@ -76,7 +76,12 @@ def route(self, method, path, query, headers, body):
             s.log(route='device-approved', user=d['user']['id'])
             return 200, tokens(d['user'])
         if g == 'refresh_token':
-            u = refresh.pop(form.get('refresh_token', ''), None)   # rotates: the old one is spent
+            given = form.get('refresh_token', '')
+            u = refresh.pop(given, None)   # rotates: the old one is spent
+            if u is None and given.startswith('fixture-signed-in:'):
+                # a copy signed in before the test (the launcher's YouGame account): a sign-in kept on its card
+                name = given.split(':', 1)[1][:24] or 'wii'
+                u = {'id': f'user-{name}', 'email': f'{name}@test', 'code': f'{name.upper()[:4]}#1', 'name': name}
             s.log(route='refresh', ok=bool(u))
             return (200, tokens(u)) if u else (400, {'error': 'invalid_grant'})
         return 400, {'error': 'unsupported_grant_type'}
@@ -132,9 +137,11 @@ def ranked_route(self, method, path, query, headers, body):
     status, answer = orig_ticket_route(self, method, path, query, headers, body)
     if path == '/api/multiplayer/ticket' and method == 'POST' and status == 200:
         q = json.loads(body or '{}')
-        if q.get('ranked') is True and q.get('queue') == 'ranked':
-            answer.update({'bestOf': q.get('bestOf'), 'winsRequired': q.get('winsRequired'),
-                           'rulesVersion': q.get('rulesVersion'), 'queue': 'ranked'})
+        if q.get('ranked') is True or q.get('queue') == 'ranked':
+            # the set's contract back, as the ticket route does for a ranked search (Melee Unlocked's bridge
+            # sends it inside mpTicket's own fields)
+            answer.update({'bestOf': q.get('bestOf', 3), 'winsRequired': q.get('winsRequired', 2),
+                           'rulesVersion': q.get('rulesVersion', 'mu-ranked-1'), 'queue': 'ranked'})
             fake_site.STATE.log(route='ranked-ticket', compat=(q.get('lobby') or {}).get('compatibility'),
                                 bestOf=q.get('bestOf'), rules=q.get('rulesVersion'))
     return status, answer

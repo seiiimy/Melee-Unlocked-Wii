@@ -2,6 +2,7 @@
  * Peer-to-peer netplay (see so_netplay.h). Function names in comments refer
  * to Slippi Dolphin's SlippiNetplayClient, which this follows step by step.
  */
+#include "so_suggest.h"
 #include "so_netplay.h"
 #include "so_gamelog.h"
 #include "so_alloc.h"
@@ -379,7 +380,18 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 		offset = so_time_sync_sample(now_us, np->ping_us[remote], frame, 0, now_us);
 	so_time_sync_add(&np->time_sync[remote], (s32)offset);
 
-	added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
+	{
+		s32 before = np->remote_pads[remote].head_frame;
+		added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
+		/* each new real input against the mid-frame input that predicted it */
+		if (added > 0) {
+			s32 f;
+			u8 pad[16];
+			for (f = before + 1; f <= np->remote_pads[remote].head_frame; f++)
+				if (so_remote_pads_get(&np->remote_pads[remote], f, pad) >= 0)
+					so_suggest_on_input(remote, f, pad);
+		}
+	}
 	if (added < 0) {
 		np->stats.pad_packets_bad++;
 		so_log("np: bad pad packet (frame %d, %u bytes of pads)", (int)frame, (unsigned)r->left);
@@ -646,11 +658,21 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 	case MSG_SYNCED_STATE:
 		on_synced_state(&r);
 		break;
-	case MSG_PAD_SUGGESTION:
-		/* (hints from a PC's GameCube adapter between frames: only
-		 * predictions, which roll back when wrong; not used here) */
-		np->stats.suggestions_ignored++;
+	case MSG_PAD_SUGGESTION: {
+		/* 3.7.0's mid-frame inputs (Slippi Dolphin and Melee Unlocked send
+		 * them): port, target pad frame, sequence, the 8 pad bytes. They
+		 * only feed predictions (so_suggest.c); used with Early inputs on */
+		u8 port = rd_u8(&r), remote;
+		s32 target = (s32)rd_u32(&r);
+		u32 seq = rd_u32(&r);
+		remote = remote_from_player(port);
+		if (!r.ok || r.left < SO_SUGGEST_PAD || port == np->local_idx || remote >= np->remote_count) {
+			np->stats.suggestions_ignored++;
+			break;
+		}
+		so_suggest_on_suggestion(remote, target, seq, r.p);
 		break;
+	}
 	case MSG_PLAYER_DROP:
 		on_player_drop(&r);
 		break;

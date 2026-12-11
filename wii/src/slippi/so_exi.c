@@ -4,6 +4,8 @@
  * which this follows; byte layouts are in docs/EXI_DEVICE_SPEC.md (repository root).
  */
 #define SO_FILE_ID "exi"
+#include "so_wii.h"
+#include "so_suggest.h"
 #include "so_logsend.h"
 #include "so_exi.h"
 #include "so_gamelog.h"
@@ -683,10 +685,14 @@ static void fill_remote_inputs(u8 *r, s32 frame, s32 finalized, int remotes)
 		for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
 			so_np_remote_pad(i, nums[i] - k, pads + k * PAD_FULL_SIZE);
 		so_put_u32(r + RXB_DESPAWN_FRAMES + i * 4, (u32)so_np_despawn_frame(i));
-		/* the frames past the newest: the newest again (no input
-		 * suggestions here) */
-		for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
-			memcpy(predicted + k * PAD_FULL_SIZE, pads, PAD_FULL_SIZE);
+		/* the frames past the newest: the newest again, or with Early
+		 * inputs on the player's newest mid-frame input (so_suggest.c) */
+		{
+			u8 out[SO_SUGGEST_FRAMES][SO_SUGGEST_REPORT];
+			so_suggest_fill(i, nums[i], !so_np_player_active(so_np_remote_player_idx(i)), pads, out);
+			for (k = 0; k < ROLLBACK_MAX_FRAMES && k < SO_SUGGEST_FRAMES; k++)
+				memcpy(predicted + k * PAD_FULL_SIZE, out[k], PAD_FULL_SIZE);
+		}
 	}
 	/* random bits for our next pad: opponents see them, so not so_random's */
 	r[RXB_NEXT_PAD_RNG_BITS] = so_entropy_byte();
@@ -865,6 +871,7 @@ static void on_online_inputs(const u8 *p)
 		so_client_lock();
 		so_np_start_game();
 		so_client_unlock();
+		so_suggest_start(so_wii_settings() != NULL && so_wii_settings()->early_inputs, so_np_remote_count());
 		{
 			char key[48];
 			so_ygr_game_key(x.yg_rng, x.yg_stage, key, sizeof(key));
@@ -2203,6 +2210,8 @@ void so_exi_write(const u8 *request, u32 dma_len)
 			so_ygws_ranked_game_end(&g);
 		}
 		log_game();	/* the game is over */
+		so_suggest_log();
+		so_suggest_end();
 		so_logsend_trigger("online game over");	/* ping, delay and rollbacks of the game, for lag reports */
 		break;
 	case CMD_REPORT_SET_COMPLETE:

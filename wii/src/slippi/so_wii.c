@@ -15,6 +15,7 @@
  * fix, PAL balance, convenience mods, frozen stages, gameplay rules,
  * widescreen), as its loader applies them. */
 
+#include "so_ygws.h"
 #include "so_suggest.h"
 #include <ogc/cache.h>
 
@@ -232,6 +233,7 @@ static int apply_online_boot(int wifi, int manual)
 }
 
 static SoWiiSettings s_copy;
+static int s_yg_linked; /* a YouGame account is linked (so_wii_start) */
 static const SoWiiSettings* s_settings;
 
 const SoWiiSettings* so_wii_settings(void)
@@ -261,6 +263,11 @@ int so_wii_start(const SoWiiSettings* settings)
     s_copy = *settings; /* (the launcher's are gone once it returns) */
     s_settings = settings = &s_copy;
     so_suggest_configure(settings->online && settings->early_inputs); /* before any connection: the build message says so */
+    {
+        /* a YouGame account linked in the launcher (read once, here: files are read from this thread) */
+        char name[48];
+        s_yg_linked = settings->online && so_ygws_saved_account(name, sizeof(name)) > 0;
+    }
     if (settings->root[0] != '\0') {
         so_platform_set_root(settings->root);
     }
@@ -382,6 +389,11 @@ int so_wii_provider(void)
     if (s_settings == NULL || !s_settings->online || so_client_state() == SO_CLIENT_OFF)
         return -1;
     return so_client_provider();
+}
+
+int so_wii_yougame_linked(void)
+{
+    return s_yg_linked;
 }
 
 int so_wii_switch_provider(int provider)

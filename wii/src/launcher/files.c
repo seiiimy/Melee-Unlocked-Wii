@@ -178,6 +178,15 @@ static int json_string(const char* json, const char* key, char* out, int size)
     return 0;
 }
 
+/* Seimy 12-11: clearing the Slippi account (the launcher's YouGame account
+ * screen, Y): user.json goes */
+int slippi_forget_account(void)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/user.json", ROOT);
+    return remove(path);
+}
+
 int slippi_account(char* name, int name_size, char* code, int code_size)
 {
     char path[96];

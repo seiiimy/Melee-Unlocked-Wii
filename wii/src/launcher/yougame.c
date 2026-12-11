@@ -35,7 +35,9 @@ static u32 SigninThread(void* unused)
 {
     SoYgwsParams p;
     (void) unused;
+    so_log("yg: sign-in: waiting for the start's update check");
     update_wait(20000); /* (the start's update check brings the network up: never two net_init at once) */
+    so_log("yg: sign-in: bringing the network up");
     for (int tries = 0;; tries++) {
         if (net_init() >= 0) {
             break;
@@ -48,6 +50,7 @@ static u32 SigninThread(void* unused)
         so_sleep_us(2000000);
     }
     so_socket_note_net_up();
+    so_log("yg: sign-in: network up; starting the session");
     so_entropy_init();
     memset(&p, 0, sizeof(p));
     strcpy(p.site, SO_YG_SITE_DEFAULT);

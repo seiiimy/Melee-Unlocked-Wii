@@ -4,6 +4,7 @@
  * needs is there (its folder, the account, its files), and starts Slippi
  * (wii/src/slippi/so_wii.c). */
 
+#include "launcher/yougame.h"
 #include "launcher.h"
 
 #include <dirent.h>
@@ -245,6 +246,14 @@ void melee_wii_launch(void)
     }
     if (CONF_GetNickName((u8*) so.nickname) <= 0 || so.nickname[0] == '\0') {
         snprintf(so.nickname, sizeof(so.nickname), "Wii");
+    }
+    {
+        /* owner 12-11: no YouGame account linked: Online Play opens on Slippi's page (Z says to link
+         * one in the launcher), when Slippi is set up */
+        char name[48];
+        if (so.online && so.provider == 1 && yg_account(name, sizeof(name)) <= 0 && launcher_slippi_folder() >= 0) {
+            so.provider = 0;
+        }
     }
     if (so.online && so.provider == 0 && launcher_slippi_folder() < 0) {
         /* (user.json gone since Slippi was last used: Online Play opens on

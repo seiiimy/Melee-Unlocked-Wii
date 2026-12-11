@@ -17,6 +17,7 @@
 #include "update.h"
 #include "yougame.h"
 #include "gfx.h"
+#include "bailey.h"
 #include "input.h"
 #include "md5.h"
 #include "mods.h"
@@ -590,10 +591,25 @@ static void yougame_account(void)
     int last = -1;
     if (s_yg_signed_in) {
         snprintf(line, sizeof(line), "Signed in as %s.", s_yg_name[0] ? s_yg_name : "a YouGame account");
-        update_screen("YouGame account", GREEN, line, "A  sign in with another account      B  back", 0, 0);
+        update_screen("YouGame account", GREEN, line,
+                      "A  another account   X  sign out of YouGame   Y  remove Slippi account   B  back", 0, 0);
         for (;;) {
             unsigned int in = input_poll();
             if (in & (IN_B | IN_HOME)) {
+                return;
+            }
+            if (in & IN_X) { /* (Seimy 12-11: a way to clear the sign-ins) */
+                yg_forget();
+                s_yg_signed_in = 0;
+                s_yg_name[0] = '\0';
+                update_outcome("YouGame account", WHITE, "Signed out of YouGame on this Wii.", "Press A to continue");
+                return;
+            }
+            if (in & IN_Y) {
+                int gone = slippi_forget_account() == 0;
+                update_outcome("Slippi account", WHITE,
+                               gone ? "The Slippi account was removed from this Wii." : "There was no Slippi account on this Wii.",
+                               "Press A to continue");
                 return;
             }
             if (in & (IN_A | IN_START)) {
@@ -871,8 +887,16 @@ static void settings(LauncherSettings* s)
         for (int i = top; i < count && i < top + visible; i++) {
             int y = 112 + (i - top) * 36;
             const Row* r = &rows[vis[i]];
-            if (r->section != NULL) {
-                gfx_text(&font_small, x + 44, y + 7, GOLD, r->section);
+            const char* section = r->section;
+            if (section == NULL && i == top) {
+                /* scrolled: the top row still says which group it is in (Seimy 12-11: Early inputs
+                 * looked like an offline setting, "Slippi Online" scrolled away above it) */
+                for (int k = vis[i]; k >= 0 && section == NULL; k--) {
+                    section = rows[k].section;
+                }
+            }
+            if (section != NULL) {
+                gfx_text(&font_small, x + 44, y + 7, GOLD, section);
             }
             if (i == focus) {
                 gfx_round_rect(x + 196, y, 404, 32, 10, GOLD, 255);
@@ -1148,9 +1172,11 @@ int launcher_ui(LauncherSettings* s)
         return -1;
     }
     slippi_status(&st);
+    bailey_intro(); /* Bailey bouncing, as the launcher opens */
     for (;;) {
         unsigned int in = input_poll();
         int pointed, item, focus = 0;
+        in &= ~bailey_egg_feed(in); /* the code's last B / A is the egg's, not the menu's */
         /* rebuild the visible items from their prerequisites each frame, keeping
          * the cursor on the same item -- items appear and disappear live */
         s_item_count = 0;
@@ -1246,6 +1272,7 @@ int launcher_ui(LauncherSettings* s)
             melee_wii_exit();
         }
         draw_main(focus, &st);
+        bailey_egg_draw();
         present();
     }
     draw_progress(s->mode == LAUNCH_ONLINE ? (s->provider ? "Starting Online Play (YouGame)" : "Starting Online Play (Slippi)")

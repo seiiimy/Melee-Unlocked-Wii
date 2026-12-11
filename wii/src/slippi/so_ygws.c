@@ -216,14 +216,18 @@ static int http(u32 id, const char *method, const char *url, const char *type, c
 	*status = 0;
 	if (split_url(url, host, sizeof(host), &port, &tls, path, sizeof(path)) < 0)
 		return -1;
+	so_log("yg: %s %s%.40s", method, host, path);
 	if (so_resolve(host, &addr) < 0) {
 		so_log("yg: could not resolve %s", host);
 		return -2;
 	}
+	so_log("yg: %s is %u.%u.%u.%u; connecting", host, (unsigned)(addr >> 24), (unsigned)(addr >> 16) & 0xFF,
+		(unsigned)(addr >> 8) & 0xFF, (unsigned)addr & 0xFF);
 	if (so_tls_open(s_http, host, addr, port, tls, HANDSHAKE_MS) < 0) {
 		so_log("yg: connecting to %s failed (%s)", host, so_tls_error_text(s_http));
 		return -3;
 	}
+	so_log("yg: connected to %s", host);
 	if (port != (tls ? 443 : 80))
 		so_snprintf(hosthdr, sizeof(hosthdr), "%s:%u", host, (unsigned)port);
 	else
@@ -253,6 +257,7 @@ static int http(u32 id, const char *method, const char *url, const char *type, c
 	if (total < 12 || strncmp(s_resp, "HTTP/1.", 7) != 0)
 		return -5;
 	*status = (int)so_parse_long(s_resp + 9, NULL);
+	so_log("yg: answer %d (%d bytes)", *status, total);
 	split = strstr(s_resp, "\r\n\r\n");
 	if (!split)
 		return -5;
@@ -1100,7 +1105,12 @@ static void run_session(u32 id)
 	set_state(id, SO_YGWS_CONNECTING);
 	s_build[0] = '\0';
 	s_room[0] = '\0';
-	load_session();
+	so_log("yg: session starts (%s)", s_p.signin_only ? "sign-in" : "search");
+	/* The launcher's sign-in is a fresh one: no saved sign-in to read (Seimy 12-11: on a real Wii the
+	 * sign-in stopped without a line; this thread reading the SD card is the one step that may never
+	 * return there, files being the kernel main thread's) */
+	if (!s_p.signin_only)
+		load_session();
 	if (s_p.guest && !s_p.signin_only) {
 		/* tests (yougame_guest=1): an anonymous ticket, as casual and private rooms allow */
 		s_access[0] = '\0';

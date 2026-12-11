@@ -622,6 +622,8 @@ static void pick_app_dir(int argc, char** argv)
     snprintf(s_settings, sizeof(s_settings), "%s/settings.ini", s_app_dir);
 }
 
+void melee_wii_aram_reserve(void); /* ar.c */
+
 int main(int argc, char** argv)
 {
     melee_wii_reserve_arena();
@@ -639,6 +641,7 @@ int main(int argc, char** argv)
     wl_platform_fs_ios_init(NULL);
     wl_platform_system_init();
     wl_platform_set_exit_hook(before_exit);
+    melee_wii_aram_reserve(); /* (ar.c: the game's 16 MiB of ARAM, before anything else takes MEM2) */
     wl_platform_fs_mount(WL_DEVICE_SD);
     pick_app_dir(argc, argv);
     {

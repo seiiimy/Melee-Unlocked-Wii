@@ -28,12 +28,28 @@ u8* melee_wii_aram(void)
     return s_aram;
 }
 
+static int s_ar_ready;
+
+/* main.c, first thing: the 16 MiB taken while MEM2 is still one piece. Taken at
+ * the game's start instead, after the launcher, YouGame's sign-in and the online
+ * client had used MEM2, a real Wii found no 16 MiB block left: "ARInit: no 16 MiB
+ * of MEM2 for ARAM" (Seimy 12-11, 1.2.8; a second start worked) */
+void melee_wii_aram_reserve(void)
+{
+    if (s_aram == NULL) {
+        s_aram = memalign(32, ARAM_SIZE); /* newlib's malloc is in MEM2 */
+    }
+}
+
 u32 ARInit(u32* stack_index_addr, u32 num_entries)
 {
-    if (s_aram != NULL) {
+    if (s_ar_ready) {
         return ARAM_USER_BASE;
     }
-    s_aram = memalign(32, ARAM_SIZE); /* newlib's malloc is in MEM2 */
+    s_ar_ready = 1;
+    if (s_aram == NULL) {
+        s_aram = memalign(32, ARAM_SIZE); /* newlib's malloc is in MEM2 */
+    }
     if (s_aram == NULL) {
         melee_wii_fatal("ARInit: no 16 MiB of MEM2 for ARAM");
     }

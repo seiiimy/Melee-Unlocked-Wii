@@ -443,7 +443,7 @@ void melee_wii_menu_describe(void* data, int menu_kind, int selection)
         /* Melee Unlocked's pages_describe: a line in place of the words and
          * the Z (a notice, Unranked's Both), else the row's own words if it
          * has them (else the game's, of the option it does), then the Z */
-        const char* hint = page ? "  Z: Slippi" : "  Z: YouGame";
+        const char* hint = page ? "  Z: Slippi" : so_wii_yougame_linked() ? "  Z: YouGame" : "  Z: YouGame (link it)";
         const char* own = row_words(page, selection);
         const char* line = s_notice != NULL && selection == s_notice_opt ? s_notice
                            : PAGE_SHOW[page][selection] == SHOW_UNRANKED && so_wii_unranked_provider() == 2
@@ -1137,7 +1137,10 @@ void melee_wii_online_switch_frame(void)
         pressed &= ~(PAD_Z | PAD_L | PAD_R);
         repeated = 0;
     }
-    if (pressed & PAD_Z) {
+    if ((pressed & PAD_Z) && page == 0 && !so_wii_yougame_linked()) {
+        /* owner 12-11: no YouGame account linked: Slippi's page only, and a notice */
+        notice("YouGame: link your account in the launcher (YouGame account).");
+    } else if (pressed & PAD_Z) {
         int to = !page;
         int res = so_wii_switch_provider(to);
         if (res == 0) {
@@ -1166,7 +1169,11 @@ void melee_wii_online_switch_frame(void)
         int at = unranked == 1 ? 0 : unranked == 2 ? 1 : 2;
         int right = (repeated & SLIDER_RIGHT) || (pressed & PAD_R);
         int to = ORDER[(at + (right ? 1 : 2)) % 3];
-        int res = so_wii_set_unranked(to);
+        int res;
+        if (to != 0 && !so_wii_yougame_linked()) {
+            to = 0; /* (no YouGame account: Slippi Unranked only) */
+        }
+        res = so_wii_set_unranked(to);
         if (res == 0) {
             OSReport("online: Unranked slider (buttons %08x, repeated %08x)\n", (unsigned) pressed,
                      (unsigned) repeated);

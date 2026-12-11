@@ -39,6 +39,9 @@ const SoWiiSettings* so_wii_settings(void);
  * (wii/src/online_switch.c): 0 Slippi, 1 YouGame; -1 when online play is
  * not running. */
 int so_wii_provider(void);
+/* A YouGame account is linked in the launcher (YouGame account): without
+ * one, Online Play shows Slippi's page only (online_switch.c) */
+int so_wii_yougame_linked(void);
 /* so_provider.h's SoSwitchResult: 0 switched, 1 already, < 0 refused */
 int so_wii_switch_provider(int provider);
 /* Unranked's slider (online_switch.c): its service, and setting it (as

@@ -100,6 +100,22 @@ void gfx_rect(int x, int y, int w, int h, u32 rgb, int alpha)
     }
 }
 
+/* A picture (0xAARRGGBB, not premultiplied, sw x sh) at x, y, each pixel
+ * drawn as scale x scale (nearest: blocky), blended by its alpha */
+void gfx_image(const u32* argb, int sw, int sh, int x, int y, int scale)
+{
+    for (int sy = 0; sy < sh; sy++) {
+        for (int sx = 0; sx < sw; sx++) {
+            u32 p = argb[sy * sw + sx];
+            int a = (int) (p >> 24);
+            if (a == 0) {
+                continue;
+            }
+            gfx_rect(x + sx * scale, y + sy * scale, scale, scale, p & 0xFFFFFF, a);
+        }
+    }
+}
+
 /* A rectangle with rounded corners (radius r), its edges anti-aliased */
 void gfx_round_rect(int x, int y, int w, int h, int r, u32 rgb, int alpha)
 {

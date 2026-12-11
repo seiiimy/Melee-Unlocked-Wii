@@ -100,6 +100,18 @@ static int insert(u32 ea, u32 pa, int idx)
     return -1;
 }
 
+/* The page table, 64 KB aligned to its size, taken at start with the
+ * savestates' memory (so_rollback.c reserve): taken at a game's start, after
+ * YouGame's and the files' memory, a real Wii found no such block and every
+ * game ended with "Rollback could not start" (Seimy 12-11; Dolphin had one) */
+int melee_wii_mmu_track_reserve(void)
+{
+    if (s_htab == NULL) {
+        s_htab = memalign(HTAB_SIZE, HTAB_SIZE);
+    }
+    return s_htab != NULL ? 0 : -1;
+}
+
 int melee_wii_mmu_track_start(void)
 {
     u32 level, htab_pa;

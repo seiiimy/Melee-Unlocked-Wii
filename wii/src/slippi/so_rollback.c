@@ -290,8 +290,14 @@ void melee_wii_audio_counts(unsigned int* serviced, unsigned int* guarded, unsig
 
 static void hash_check(void);
 
+int melee_wii_mmu_track_reserve(void); /* wii/src/mmu_track.c */
+
 static void reserve(void)
 {
+    /* the page table first: 64 KB aligned, while such a block is free */
+    if (melee_wii_mmu_track_reserve() < 0) {
+        log_memory("(no room for the page table)");
+    }
     if (s_area[0] == NULL) {
         s_area[0] = memalign(32, AREA_0);
     }
@@ -789,6 +795,7 @@ void so_rollback_start_game(void)
     build_ranges();
     MARK(11);
     if (melee_wii_mmu_track_start() < 0) {
+        log_memory("(no page tracking; no rollback this game)");
         so_log("rollback: no page tracking; no rollback this game");
         return;
     }

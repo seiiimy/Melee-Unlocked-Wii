@@ -15,6 +15,7 @@
  * fix, PAL balance, convenience mods, frozen stages, gameplay rules,
  * widescreen), as its loader applies them. */
 
+#include "so_suggest.h"
 #include <ogc/cache.h>
 
 #include "so_client.h"
@@ -259,6 +260,7 @@ int so_wii_start(const SoWiiSettings* settings)
 {
     s_copy = *settings; /* (the launcher's are gone once it returns) */
     s_settings = settings = &s_copy;
+    so_suggest_configure(settings->online && settings->early_inputs); /* before any connection: the build message says so */
     if (settings->root[0] != '\0') {
         so_platform_set_root(settings->root);
     }

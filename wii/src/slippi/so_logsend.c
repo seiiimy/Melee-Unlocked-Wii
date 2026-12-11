@@ -4,6 +4,8 @@
 #include "so_logsend.h"
 #include "so_socket.h"
 #include "so_tcp.h"
+#include "so_tls.h"
+#include <stdlib.h>
 #include "so_util.h"
 #include "../launcher.h"
 #include "string.h"
@@ -34,45 +36,82 @@ static void url_escape(const char *in, char *out, int size)
 	out[n] = '\0';
 }
 
+/* One POST of the log: over TLS (443) or plain (80). 0 when the collector
+ * said it has it. Its own connection each time (malloc'd): a stuck one never
+ * holds the next attempt's. */
+static int post(u32 addr, int tls, int head, int len)
+{
+	char answer[64];
+	int n, ok;
+	SoTls *t = (SoTls *)malloc(sizeof(SoTls));
+	if (t == NULL)
+		return -1;
+	if (so_tls_open(t, SO_LOGSEND_HOST, addr, tls ? 443 : 80, tls, 10000) < 0) {
+		so_log("logsend: %s connection failed (%s)", tls ? "TLS" : "plain", so_tls_error_text(t));
+		free(t);
+		return -1;
+	}
+	if (so_tls_write(t, s_head, (u32)head) < 0 || so_tls_write(t, s_tail, (u32)len) < 0) {
+		so_tls_close(t);
+		free(t);
+		return -1;
+	}
+	n = so_tls_read(t, answer, sizeof(answer) - 1, 8000);
+	answer[n > 0 ? n : 0] = '\0';
+	so_tls_close(t);
+	free(t);
+	ok = strncmp(answer, "HTTP/1.1 200", 12) == 0;
+	if (!ok)
+		so_log("logsend: %s: the collector did not confirm (%.20s)", tls ? "TLS" : "plain", answer);
+	return ok ? 0 : -2;
+}
+
 static u32 SendThread(void *unused)
 {
-	char why[200], answer[64];
+	char why[200];
 	u32 addr;
-	s32 sock;
-	int len, head, r;
+	int len, head, how;
 	(void)unused;
 	so_sleep_us(3000000);	/* the lines that follow the error, too */
 	len = so_log_tail(s_tail, sizeof(s_tail));
 	url_escape(s_why, why, sizeof(why));
-	if (so_resolve(SO_LOGSEND_HOST, &addr) < 0 || (sock = so_tcp_connect(addr, 80)) < 0) {
-		so_log("logsend: the log collector could not be reached");
-		s_busy = 0;
-		return 0;
-	}
 	head = so_snprintf(s_head, sizeof(s_head),
 		"POST /log?v=%s&why=%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: melee-wii\r\nContent-Type: text/plain\r\n"
 		"Content-Length: %d\r\nConnection: close\r\n\r\n", MELEE_WII_VERSION, why, SO_LOGSEND_HOST, len);
-	r = so_tcp_send(sock, s_head, (u32)head) < 0 || so_tcp_send(sock, s_tail, (u32)len) < 0;
-	answer[0] = '\0';
-	if (!r) {
-		int n = so_tcp_recv(sock, answer, sizeof(answer) - 1, 5000);
-		answer[n > 0 ? n : 0] = '\0';
+	if (so_resolve(SO_LOGSEND_HOST, &addr) < 0) {
+		so_log("logsend: the log collector's name could not be looked up");
+		s_busy = 0;
+		return 0;
 	}
-	so_tcp_close(sock);
-	so_log("logsend: %u bytes of log sent (%s)", (unsigned)len,
-		strncmp(answer, "HTTP/1.1 200", 12) == 0 ? "received" : "no answer");
+	/* TLS first (a network that blocks or rewrites plain HTTP still lets it
+	 * through), plain HTTP when TLS fails */
+	how = post(addr, 1, head, len) == 0 ? 1 : post(addr, 0, head, len) == 0 ? 2 : 0;
+	so_log("logsend: %u bytes of log %s", (unsigned)len, how == 1 ? "sent (TLS)" : how == 2 ? "sent (plain)" : "NOT sent");
 	s_busy = 0;
 	return 0;
 }
 
+/* (a send stuck longer than this, in a connect that never returns, no longer
+ * holds the next one back) */
+#define STUCK_MS 30000
+static volatile u32 s_busy_since;
+
 void so_logsend_trigger(const char *why)
 {
 	u32 now = so_time_ms();
-	if (s_busy || so_local_ip() == 0 || (s_last_ms && now - s_last_ms < EVERY_MS))
+	int routine = why != NULL && strncmp(why, "online game over", 16) == 0;
+	if (so_local_ip() == 0)
+		return;
+	if (s_busy && now - s_busy_since < STUCK_MS)
+		return;
+	/* errors always go; a game's routine log at most every two minutes */
+	if (routine && s_last_ms && now - s_last_ms < EVERY_MS)
 		return;
 	s_busy = 1;
-	s_last_ms = now ? now : 1;
+	s_busy_since = now;
+	if (routine)
+		s_last_ms = now ? now : 1;
 	strlcpy(s_why, why ? why : "", sizeof(s_why));
-	if (so_thread_start(SendThread, NULL, NULL, 16 * 1024, 0) < 0)
+	if (so_thread_start(SendThread, NULL, NULL, 64 * 1024, 0) < 0)
 		s_busy = 0;
 }

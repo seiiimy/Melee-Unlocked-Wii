@@ -419,7 +419,7 @@ static int stage_allowed(u16 stage)
  * then has one side wait a frame (this one after a longer delay, the
  * opponent after a shorter). Hence few changes: the ping is the median of
  * the last 3 s of a game's readings, a change needs it 5 ms past the
- * delay's limit (so_config_auto_delay: 50 and 100 ms) for 3 s, and none
+ * delay's limit (so_config_auto_delay: about 166 and 233 ms) for 3 s, and none
  * comes within 10 s of the game's start or of the last.
  *
  * The offsets are the codeset's (netplay.gct, as Slippi's
@@ -494,7 +494,7 @@ static int adj_wanted(s32 frame, u8 delay)
 	if (frame % ADJ_EVERY != 0 || s_adj.pings < ADJ_PINGS)
 		return 0;
 	s_adj.median_ms = adj_median();
-	base = so_config_auto_delay(cfg->wifi, 0);	/* the least: the delay up to 50 ms */
+	base = so_config_auto_delay(cfg->wifi, 0);	/* the least: the delay on a good connection */
 	tier = (int)delay - base;
 	if (tier < 2 && s_adj.median_ms > (u32)(tier <= 0 ? 50 : 100) + ADJ_MARGIN_MS)
 		want = 1;
@@ -871,7 +871,7 @@ static void on_online_inputs(const u8 *p)
 		so_client_lock();
 		so_np_start_game();
 		so_client_unlock();
-		so_suggest_start(so_wii_settings() != NULL && so_wii_settings()->early_inputs, so_np_remote_count());
+		so_suggest_start(so_suggest_configured(), so_np_remote_count());
 		{
 			char key[48];
 			so_ygr_game_key(x.yg_rng, x.yg_stage, key, sizeof(key));
@@ -2214,7 +2214,8 @@ void so_exi_write(const u8 *request, u32 dma_len)
 		if (so_suggest_sending()) {
 			SoNpStats st;
 			so_np_stats(&st);
-			so_log("suggest: this Wii sent %u mid-frame inputs this game", (unsigned)st.suggestions_sent);
+			so_log("suggest: this Wii sent %u early inputs (Melee Unlocked's) and %u mid inputs (3.7.0's) this game",
+				(unsigned)st.early_sent, (unsigned)st.suggestions_sent);
 		}
 		so_suggest_end();
 		so_logsend_trigger("online game over");	/* ping, delay and rollbacks of the game, for lag reports */

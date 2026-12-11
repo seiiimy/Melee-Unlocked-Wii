@@ -249,7 +249,8 @@ static int row_slider(int page, int opt)
     if (opt < 0 || opt >= OPTS) {
         return 0;
     }
-    return page == 1 && (PAGE_DOES[page][opt] == OPT_UNRANKED || PAGE_SHOW[page][opt] == SHOW_RANKED); /* (Slippi's page has no sliders) */
+    /* Melee Unlocked's: Unranked's slider on both pages, Ranked's (Ranked | Ranked Doubles) on YouGame's */
+    return PAGE_DOES[page][opt] == OPT_UNRANKED || (page == 1 && PAGE_SHOW[page][opt] == SHOW_RANKED);
 }
 
 /* ---- the labels and the heading ----------------------------------------- */
@@ -310,7 +311,16 @@ static void paint(int page, int unranked)
     if (data == s_painted && page == s_painted_page && unranked == s_painted_unranked &&
         memcmp(data + OFF_HEADING - FILE_HEADER, head, 64) == 0)
     {
-        return; /* (a new scene loads the file again: then it is painted again) */
+        /* every row's label still ours too (Seimy 12-11: a row showed Slippi's own "Unranked" again
+         * while the heading was ours, and the page looked like Slippi's standard menu) */
+        int ok = 1;
+        for (int opt = 0; opt < OPTS && ok; opt++) {
+            ok = memcmp(data + OPT_OFF[opt] - FILE_HEADER, show_art(PAGE_SHOW[page][opt], unranked), 64) == 0;
+        }
+        if (ok) {
+            return; /* (a new scene loads the file again: then it is painted again) */
+        }
+        OSReport("online: a row's label was the game's again: painted again\n");
     }
     for (int opt = 0; opt < OPTS; opt++) {
         put(data, OPT_OFF[opt], show_art(PAGE_SHOW[page][opt], unranked), ART_LABEL_BYTES);
@@ -1147,7 +1157,7 @@ void melee_wii_online_switch_frame(void)
         if (res < 0) {
             notice(so_provider_refusal((SoSwitchResult) res));
         }
-    } else if (opt < OPTS && page == 1 && PAGE_SHOW[page][opt] == SHOW_UNRANKED &&
+    } else if (opt < OPTS && PAGE_SHOW[page][opt] == SHOW_UNRANKED &&
                ((repeated & SLIDER_LEFT) || (pressed & PAD_L)) != ((repeated & SLIDER_RIGHT) || (pressed & PAD_R)))
     {
         /* YouGame | Both | Slippi, round from either end (Melee Unlocked's

@@ -14,6 +14,8 @@
 #include "global.h"
 
 #define SO_MU_MSG_BUILD 0xE0
+#define SO_MU_MSG_EARLY 0xE1	/* Melee Unlocked's early inputs: 'M' 'U' 'E' 1, port, target frame, 8 pad bytes */
+#define SO_MU_CAPS_EARLY 0x01	/* build caps: takes early inputs */
 #define SO_MU_MSG_CHAT 0xEC
 #define SO_MU_MSG_VOICE 0xED
 

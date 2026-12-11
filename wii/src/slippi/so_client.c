@@ -783,8 +783,8 @@ void so_client_find_match(const SoSearch *search)
 		/* the service: the page's (Z), or for Unranked its slider's */
 		/* YouGame Ranked: the codeset's Ranked on YouGame's page */
 		int ranked = search->mode == SO_MODE_RANKED;
-		/* (the slider is YouGame's page's only: Slippi's Unranked is Slippi's) */
-		int slider = s_page == SO_PROVIDER_YOUGAME_ID ? s_unranked : -1;
+		/* Unranked's slider, on either page (Melee Unlocked's pages_unranked_value): -1 the page's own */
+		int slider = s_unranked;
 		s_dual_on = !ranked && search->mode == SO_MODE_UNRANKED && slider == SO_PROVIDER_BOTH_ID && s_have_account;
 		/* (Both: Slippi's search first, YouGame's from so_dual) */
 		c.config.provider = ranked ? SO_PROVIDER_YOUGAME : s_dual_on ? SO_PROVIDER_SLIPPI
@@ -886,7 +886,7 @@ int so_client_provider(void)
 
 int so_client_unranked_provider(void)
 {
-	return s_page == SO_PROVIDER_YOUGAME_ID && s_unranked >= 0 ? s_unranked : s_page;
+	return s_unranked >= 0 ? s_unranked : s_page;
 }
 
 int so_client_have_account(void)
@@ -935,9 +935,7 @@ int so_client_set_unranked(int provider)
 {
 	SoSwitchResult res;
 	so_mutex_lock(&c.lock);
-	/* Slippi's page has no slider (Seimy 12-10: it changed there) */
-	res = s_page != SO_PROVIDER_YOUGAME_ID ? SO_SWITCH_SAME :
-		so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account,
+	res = so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account,
 		so_client_unranked_provider(), provider);
 	if (res == SO_SWITCH_OK) {
 		cancel_for_switch();

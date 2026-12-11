@@ -431,6 +431,66 @@ static void update_screen(const char* title, unsigned int color, const char* lin
     gfx_present();
 }
 
+/* The online log's last `lines` lines, small, from `y` down (the sign-in's
+ * screens: a photo of the TV says where it stopped, even when the log can't
+ * be sent). Returns a checksum of what was drawn. */
+static unsigned int draw_log_tail(int y, int lines)
+{
+    static char tail[2048];
+    const char* starts[8];
+    int n = so_log_tail(tail, sizeof(tail)), count = 0;
+    unsigned int sum = 0;
+    if (lines > 8) {
+        lines = 8;
+    }
+    for (int i = n - 1; i >= 0 && count < lines; i--) {
+        if (tail[i] == '\n') {
+            tail[i] = '\0';
+        }
+        if ((i == 0 || tail[i - 1] == '\n') && tail[i] != '\0') {
+            starts[count++] = &tail[i];
+        }
+    }
+    for (int k = count - 1, row = 0; k >= 0; k--, row++) {
+        char line[72];
+        snprintf(line, sizeof(line), "%s", starts[k]);
+        gfx_text(&font_small, 40, y + row * 18, GREY, line);
+        for (const char* c = line; *c; c++) {
+            sum = sum * 31 + (unsigned char) *c;
+        }
+    }
+    return sum;
+}
+
+/* update_screen with the log's last lines under it */
+static unsigned int update_screen_log(const char* title, unsigned int color, const char* line, const char* hint)
+{
+    unsigned int sum;
+    gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
+    update_centred(&font_title, 130, color, title);
+    if (line != NULL) {
+        update_centred(&font_body, 180, WHITE, line);
+    }
+    if (hint != NULL) {
+        update_centred(&font_small, 220, GREY, hint);
+    }
+    sum = draw_log_tail(260, 5);
+    gfx_present();
+    return sum;
+}
+
+static void update_outcome_log(const char* title, unsigned int color, const char* line, const char* hint)
+{
+    update_screen_log(title, color, line, hint);
+    for (;;) {
+        unsigned int in = input_poll();
+        if (in & (IN_A | IN_B | IN_START)) {
+            return;
+        }
+        gfx_wait_frame();
+    }
+}
+
 static void update_progress(const char* what, int done, int total)
 {
     char title[48];
@@ -561,7 +621,8 @@ static void yougame_account(void)
             so_log("yg: the sign-in screen waited a minute on \"Connecting\" (state %d): stopped", state);
             yg_signin_cancel();
             so_logsend_trigger("YouGame sign-in stuck on Connecting");
-            update_outcome("YouGame sign-in", RED, "YouGame didn't answer. Try again in a moment.", "Press A to continue");
+            update_outcome_log("YouGame sign-in", RED, "YouGame didn't answer. Try again in a moment.",
+                               "Press A to continue  (a photo of this screen helps)");
             return;
         }
         if (in & IN_B) {
@@ -575,7 +636,7 @@ static void yougame_account(void)
             return;
         }
         if (state == YG_FAILED) {
-            update_outcome("YouGame sign-in", RED, text, "Press A to continue");
+            update_outcome_log("YouGame sign-in", RED, text, "Press A to continue  (a photo of this screen helps)");
             return;
         }
         if (state != last || state == YG_CODE) {
@@ -593,8 +654,26 @@ static void yougame_account(void)
                 update_centred(&font_title, 226, GOLD, code + 11);
                 update_centred(&font_small, 320, GREY, "Waiting for you to approve it      B  cancel");
                 gfx_present();
-            } else if (state != last) {
-                update_screen("YouGame account", WHITE, "Connecting to YouGame...", "B  cancel", 0, 0);
+            } else {
+                /* the log's last lines under it, redrawn when they change: what it is waiting for */
+                static unsigned int drawn_sum;
+                static u32 drawn_ms;
+                if (state != last || so_time_ms() - drawn_ms > 500) {
+                    unsigned int sum;
+                    drawn_ms = so_time_ms();
+                    if (state != last) {
+                        drawn_sum = 0;
+                    }
+                    gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
+                    update_centred(&font_title, 130, WHITE, "YouGame account");
+                    update_centred(&font_body, 180, WHITE, "Connecting to YouGame...");
+                    update_centred(&font_small, 220, GREY, "B  cancel");
+                    sum = draw_log_tail(260, 5);
+                    if (sum != drawn_sum || state != last) {
+                        gfx_present();
+                    }
+                    drawn_sum = sum;
+                }
             }
             last = state;
         }
@@ -686,7 +765,12 @@ static const char* const ON_OFF[] = { "Off", "On" };
  * number is picked on the online character select screen (an old 1-9 is
  * Manual too) */
 static const char* const DELAY_KEYS[] = { "auto", "manual", "1", "2", "3", "4", "5", "6", "7", "8", "9" };
-static const char* const DELAY[] = { "Auto", "Manual" };
+static const char* const DELAY[] = { "Auto", "1", "2", "3", "4" };
+/* the row's value (Auto, 1-4) and input_delay's key (DELAY_KEYS: 0 auto, 1 manual, 2.. "1"..) */
+static int delay_row_of_key(int key)
+{
+    return key >= 2 && key <= 5 ? key - 1 : 0; /* (Manual, from the character screen, shows as Auto) */
+}
 static const char* const FIX[] = { "Off", "UCF 0.84", "UCF 0.84 (stealth)" };
 static const char* const LAG[] = { "Off", "PD", "PD + half VB" };
 static const char* const MODS[] = { "Off", "Stealth", "Tournament", "Friendlies" };
@@ -696,14 +780,14 @@ static const char* const SCREEN[] = { "4:3", "Widescreen 16:9", "16:9, 4:3 insid
 
 static void settings(LauncherSettings* s)
 {
-    int rumble = slippi_get_rumble(), delay = slippi_get_choice("input_delay", DELAY_KEYS, 11) != 0;
+    int rumble = slippi_get_rumble(), delay = delay_row_of_key(slippi_get_choice("input_delay", DELAY_KEYS, 11));
     const int saved_delay = delay;
     int focus = 0, top = 0, focus_row = 0;
     Row rows[] = {
         { "Slippi Online", "Rumble", ON_OFF, 2, &rumble,
           "Controller rumble in online games." },
-        { NULL, "Delay frames", DELAY, 2, &delay,
-          "Auto picks it from the ping. Manual: set on the character screen." },
+        { NULL, "Delay frames", DELAY, 5, &delay,
+          "Auto picks it from the ping: fewer frames on a good connection, more on a worse one." },
         { NULL, "Early inputs", ON_OFF, 2, &s->early_inputs,
           "Use opponents' mid-frame inputs (Slippi 3.7, Melee Unlocked): fewer rollbacks." },
         /* (no row for config.ini's delay_adjust=1, the delay following the ping during a
@@ -814,7 +898,7 @@ static void settings(LauncherSettings* s)
     }
     slippi_set_rumble(rumble);
     if (delay != saved_delay) {
-        slippi_set_choice("input_delay", DELAY_KEYS, delay);
+        slippi_set_choice("input_delay", DELAY_KEYS, delay == 0 ? 0 : delay + 1);
     }
     if (slippi_get_connection() != 0) {
         slippi_set_connection(0); /* (the old Wi-Fi/Wired choice: the connection is Wii Settings' now) */

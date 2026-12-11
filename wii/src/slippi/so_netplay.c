@@ -118,6 +118,8 @@ typedef struct {
 	 * connected (chat lines; Ranked's rules digest), its chat lines kept for
 	 * the screen (so_np_take_mu_chat) */
 	u8 mu_build, mu_ranked, mu_build_sent;
+	u8 remote_early[3];	/* the peer's build takes Melee Unlocked's early inputs (0xE1) */
+	u32 early_seq[3];	/* order of their early inputs as they came */
 	SoMuChat mu_chat[4];
 	u8 mu_chat_player[4];
 	u32 mu_chat_head, mu_chat_count;
@@ -680,7 +682,39 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 	case SO_MU_MSG_CHAT:
 		on_mu_chat(data + 1, len - 1, peer);
 		break;
-	case SO_MU_MSG_BUILD:
+	case SO_MU_MSG_BUILD: {
+		/* 'M' 'U' 'B' version, port, mod view, fingerprint, name (each a
+		 * length and its bytes), caps: bit 0 "takes early inputs" */
+		const u8 *b = data + 1;
+		u32 left = len - 1, at;
+		u8 remote;
+		if (left < 8 || b[0] != 'M' || b[1] != 'U' || b[2] != 'B' || b[3] != 1)
+			break;
+		remote = remote_from_player(b[4]);
+		at = 6 + 1 + b[6];	/* past the fingerprint */
+		if (at >= left)
+			break;
+		at += 1 + b[at];	/* past the name */
+		if (at >= left || remote >= np->remote_count || remote >= 3)
+			break;
+		np->remote_early[remote] = (b[at] & SO_MU_CAPS_EARLY) != 0;
+		if (np->remote_early[remote] && so_suggest_configured())
+			so_log("np: player %u takes Melee Unlocked's early inputs: sent theirs, not 3.7.0's mid inputs", (unsigned)b[4]);
+		break;
+	}
+	case SO_MU_MSG_EARLY: {
+		/* Melee Unlocked's early inputs: 'M' 'U' 'E' 1, port, target pad
+		 * frame, the 8 pad bytes; into the same predictions as 3.7.0's */
+		const u8 *b = data + 1;
+		u8 remote;
+		if (len < 1 + 9 + SO_SUGGEST_PAD || b[0] != 'M' || b[1] != 'U' || b[2] != 'E' || b[3] != 1)
+			break;
+		remote = remote_from_player(b[4]);
+		if (remote >= np->remote_count || remote >= 3 || !np->remote_early[remote])
+			break;
+		so_suggest_on_suggestion(remote, (s32)so_get_u32(b + 5), ++np->early_seq[remote], b + 9);
+		break;
+	}
 	case SO_MU_MSG_VOICE:
 		break;	/* Melee Unlocked's: nothing the Wii needs from them */
 	default:
@@ -973,17 +1007,41 @@ static int can_send_pads(void);
 
 static void send_suggestion(void)
 {
-	u8 msg[18], pad[SO_SUGGEST_PAD];
+	u8 msg[18], early[18], pad[SO_SUGGEST_PAD];
 	u32 seq;
+	int i;
 	if (!so_suggest_take(pad, &seq) || !can_send_pads() || !np->game_started)
 		return;
+	/* 3.7.0's mid input, for Slippi Dolphin and older builds */
 	msg[0] = MSG_PAD_SUGGESTION;
 	msg[1] = np->local_idx;
 	so_put_u32(msg + 2, (u32)(np->last_pad_frame + 1));
 	so_put_u32(msg + 6, seq);
 	memcpy(msg + 10, pad, SO_SUGGEST_PAD);
-	send_all(msg, sizeof(msg));
-	np->stats.suggestions_sent++;
+	/* Melee Unlocked's early input, for a build that takes them */
+	early[0] = SO_MU_MSG_EARLY;
+	early[1] = 'M';
+	early[2] = 'U';
+	early[3] = 'E';
+	early[4] = 1;
+	early[5] = np->local_idx;
+	so_put_u32(early + 6, (u32)(np->last_pad_frame + 1));
+	memcpy(early + 10, pad, SO_SUGGEST_PAD);
+	for (i = 0; i < np->remote_count; i++) {
+		Connection *c;
+		if (!np->server[i])
+			continue;
+		c = find_connection(np->server[i]);
+		if (c && c->disconnected)
+			continue;
+		if (i < 3 && np->remote_early[i]) {
+			send_to_peer(np->server[i], early, sizeof(early), 1, ENET_PACKET_FLAG_UNSEQUENCED);
+			np->stats.early_sent++;
+		} else {
+			send_to_peer(np->server[i], msg, sizeof(msg), 1, ENET_PACKET_FLAG_UNSEQUENCED);
+			np->stats.suggestions_sent++;
+		}
+	}
 }
 
 void so_np_poll(void)
@@ -1040,6 +1098,10 @@ void so_np_poll(void)
 				u8 b[96];
 				u32 len = so_mu_build_msg(b, sizeof(b), np->local_idx, np->mu_ranked ? SO_MU_RANKED_DIGEST : NULL,
 					SO_MU_CAPS4_CHAT);
+				/* Early inputs: "takes early inputs" (caps, after the two empty
+				 * strings), so Melee Unlocked sends its own (0xE1) */
+				if (len > 9 && so_suggest_configured())
+					b[9] |= SO_MU_CAPS_EARLY;
 				if (len) {
 					send_all(b, len);
 					flush();

@@ -321,10 +321,12 @@ static u32 classic_ports(PADStatus* status)
  * before the game would send it). Off: nothing here runs. */
 int so_wii_early_inputs(void) __attribute__((weak));
 void so_suggest_poll_pad(const unsigned char* pad) __attribute__((weak));
+#define EARLY_POLL_MS 2 /* Early inputs: a press seen within 2 ms, not up to 11 */
+static int s_early_on;
 static PADStatus s_early[PAD_MAX_CONTROLLERS];
 static u32 s_early_r;
 static volatile int s_early_new;
-static int s_early_on, s_early_checked;
+static int s_early_checked;
 
 static void early_poll(uint32_t irq, void* ctx)
 {
@@ -352,7 +354,11 @@ static u32 read_pads(PADStatus* status)
         s_early_checked = 1;
         if (so_wii_early_inputs != NULL && so_wii_early_inputs()) {
             s_early_on = SIRegisterPollingHandler((__OSInterruptHandler) early_poll);
-            OSReport("pad: Early inputs: the controllers are read at each poll%s\n", s_early_on ? "" : " (NOT: no handler slot)");
+            if (s_early_on) {
+                SI_SetSamplingRate(EARLY_POLL_MS);
+            }
+            OSReport("pad: Early inputs: the controllers are read at each poll, every %d ms%s\n", EARLY_POLL_MS,
+                     s_early_on ? "" : " (NOT: no handler slot)");
         }
     }
     if (s_early_on) {
@@ -430,6 +436,9 @@ void PADControlMotor(s32 chan, u32 command)
  * one. */
 void PADSetSamplingRate(unsigned long msec)
 {
+    if (s_early_on && msec > EARLY_POLL_MS) {
+        msec = EARLY_POLL_MS;
+    }
     SI_SetSamplingRate(msec);
 }
 

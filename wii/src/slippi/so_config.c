@@ -55,9 +55,17 @@ void so_config_apply_link(SoConfig *config, int detected)
 		config->ack_delay_us = config->wifi ? SO_WIFI_ACK_DELAY_US : 0;
 }
 
+/* Auto delay, as Melee Unlocked's chosen_delay (owner 12-11: follow it): the
+ * round trip's quarter in frames (each side's input has half the trip to
+ * cover, and rollback takes the rest), 1 to 4 frames; on Wi-Fi one more (a
+ * Wii's Wi-Fi is far less steady than a PC's link). A 0 ping (none measured
+ * yet) is the least. */
 u8 so_config_auto_delay(int wifi, u32 ping_ms)
 {
-	u8 delay = ping_ms <= 50 ? 2 : ping_ms <= 100 ? 3 : 4;
+	u32 frames = (ping_ms * 1000 + 33366) / 66732;	/* round(ping / 4 / 16.683) */
+	/* 1 frame up to a 20 ms ping, measured 12-11 (Wii vs Melee Unlocked in Dolphin): 1 frame at a 4 ms
+	 * ping had no rollbacks, at 26 ms 1.6% of frames rolled back where 2 frames had none */
+	u8 delay = ping_ms > 0 && ping_ms <= 20 ? 1 : frames < 2 ? 2 : frames > 4 ? 4 : (u8)frames;
 	return wifi ? delay + 1 : delay;
 }
 

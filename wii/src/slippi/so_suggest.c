@@ -335,3 +335,15 @@ int so_suggest_take(u8 pad[SO_SUGGEST_PAD], u32 *seq)
 	*seq = ++s_sent_kept;
 	return 1;
 }
+
+static int s_configured;
+
+void so_suggest_configure(int on)
+{
+	s_configured = on != 0;
+}
+
+int so_suggest_configured(void)
+{
+	return s_configured;
+}

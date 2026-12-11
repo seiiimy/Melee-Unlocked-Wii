@@ -25,6 +25,7 @@
 #include "../slippi/so_https.h"
 #include "../slippi/so_json.h"
 #include "../slippi/so_platform.h"
+#include "../slippi/so_logsend.h"
 #include "../slippi/so_socket.h"
 #include "bearssl.h"
 
@@ -48,6 +49,7 @@ static void failed(const char* text)
     snprintf(s_error, sizeof(s_error), "%s", text);
     so_log("update: check failed: %s", text);
     s_state = UPDATE_FAILED;
+    so_logsend_trigger("launcher start: update check failed"); /* (only when the network came up) */
 }
 
 static int hex_byte(const char* p)
@@ -153,6 +155,8 @@ static u32 CheckThread(void* unused)
     so_log("update: network up in %u ms, the answer %u ms after: latest %s", (unsigned) net_ms,
            (unsigned) (so_time_ms() - start - net_ms), s_version);
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
+    /* each start's log: shows this Wii reaches the collector, and its network */
+    so_logsend_trigger("launcher start");
     return 0;
 }
 

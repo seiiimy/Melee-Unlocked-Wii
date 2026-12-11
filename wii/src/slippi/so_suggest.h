@@ -29,6 +29,9 @@ void so_suggest_on_input(int remote, s32 frame, const u8 pad[SO_SUGGEST_PAD]);
  * `latest` (the latest received report) unless a suggestion applies. */
 void so_suggest_fill(int remote, s32 latest_frame, int disconnected, const u8 latest[SO_SUGGEST_REPORT],
 	u8 out[SO_SUGGEST_FRAMES][SO_SUGGEST_REPORT]);
+/* The launcher's Early inputs for this run (so_wii.c), before any game */
+void so_suggest_configure(int on);
+int so_suggest_configured(void);
 /* Sending this Wii's own (wii/src/pad.c reads the controller at each of
  * the game's polls, twice a frame): */
 /* on while an online session with Early inputs runs */

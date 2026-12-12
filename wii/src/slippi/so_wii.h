@@ -28,6 +28,7 @@ typedef struct SoWiiSettings {
     char nickname[32];  /* how Slippi Launcher lists the Wii */
     int provider;       /* online matchmaking: 0 Slippi, 1 YouGame (so_yg.h) */
     int early_inputs;   /* the opponents' mid-frame inputs in predictions (so_suggest.c) */
+    int net_overlay;    /* the network panel over online games (wii/src/hud.c) */
 } SoWiiSettings;
 
 /* Starts what the settings ask for; 0, or < 0 when the online client or
@@ -42,6 +43,9 @@ int so_wii_provider(void);
 /* A YouGame account is linked in the launcher (YouGame account): without
  * one, Online Play shows Slippi's page only (online_switch.c) */
 int so_wii_yougame_linked(void);
+/* The DEV tag over a port (src/melee/if/ifnametag.c): 1 the developer's,
+ * 2 Seimi's, 0 none; first_human: the port is the first human player */
+int so_wii_player_badge(int slot, int first_human);
 /* so_provider.h's SoSwitchResult: 0 switched, 1 already, < 0 refused */
 int so_wii_switch_provider(int provider);
 /* Unranked's slider (online_switch.c): its service, and setting it (as

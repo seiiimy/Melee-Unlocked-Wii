@@ -375,6 +375,9 @@ static u32 read_pads(PADStatus* status)
     return PAD_Read(status);
 }
 
+/* wii/src/hud.c: the character select screen's egg (Bailey and Walter) */
+void melee_wii_hud_pads(PADStatus* status);
+
 u32 PADRead(PADStatus* status)
 {
     u32 r = read_pads(status);
@@ -382,6 +385,9 @@ u32 PADRead(PADStatus* status)
     if (s_steps != 0) {
         play_script(status);
     }
+#ifdef MELEE_ORIG_CODE
+    melee_wii_hud_pads(status);
+#endif
     return r;
 }
 

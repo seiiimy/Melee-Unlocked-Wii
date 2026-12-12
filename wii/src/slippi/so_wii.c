@@ -20,6 +20,8 @@
 #include <ogc/cache.h>
 
 #include "so_client.h"
+#include "so_exi.h"
+#include "so_mu_wire.h"
 #include "so_console.h"
 #include "so_gamelog.h"
 #include "so_rollback.h"
@@ -234,6 +236,58 @@ static int apply_online_boot(int wifi, int manual)
 
 static SoWiiSettings s_copy;
 static int s_yg_linked; /* a YouGame account is linked (so_wii_start) */
+static int s_local_badge; /* this Wii's account wears the DEV tag: 1 the developer's, 2 Seimi's */
+
+/* The accounts on this Wii (Slippi's user.json, YouGame's saved sign-in),
+ * as Melee Unlocked's h_player_badge names them by their codes */
+static int local_badge(void)
+{
+    static char text[1024];
+    SoUser user;
+    char code[24], name[48];
+    int n = so_read_file(SO_USER_PATH, text, sizeof(text) - 1), badge = 0;
+    if (n > 0) {
+        text[n] = '\0';
+        if (so_user_parse(&user, text, (u32)n) == 0)
+            badge = so_mu_badge(user.connect_code);
+        memset(&user, 0, sizeof(user));
+    }
+    memset(text, 0, sizeof(text));
+    if (!badge && so_ygws_saved_code(code, sizeof(code)))
+        badge = so_mu_badge(code);
+    /* a sign-in saved before its code was (1.2.9 and older): the account's name */
+    if (!badge && so_ygws_saved_account(name, sizeof(name)) > 0) {
+        int i;
+        for (i = 0; name[i]; i++)
+            name[i] = name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i];
+        badge = strcmp(name, "hero88go") == 0 ? 1 : strcmp(name, "seimi") == 0 || strcmp(name, "seimy") == 0 ? 2 : 0;
+    }
+    return badge;
+}
+
+/* src/melee/if/ifnametag.c: the DEV tag over a port. Online, by the connect
+ * code matchmaking named for that port; offline (every other mode), the
+ * Wii's own account on its first human player. */
+/* wii/src/hud.c: Settings' "Network overlay" in this online session */
+int so_wii_net_overlay(void)
+{
+    const SoWiiSettings* settings = so_wii_settings();
+    return settings != NULL && settings->online && settings->net_overlay;
+}
+
+/* Tests only (Melee Unlocked's MELEE_TEST_DEV_TAG): /slippi/test_dev_tag.txt
+ * "<port 0-3>:<look 1|2>" shows that tag on that port */
+static int s_test_slot = -1, s_test_look;
+
+int so_wii_player_badge(int slot, int first_human)
+{
+    int online = so_exi_player_badge(slot);
+    if (s_test_slot >= 0)
+        return slot == s_test_slot ? s_test_look : 0;
+    if (online >= 0)
+        return online;
+    return first_human ? s_local_badge : 0;
+}
 static const SoWiiSettings* s_settings;
 
 const SoWiiSettings* so_wii_settings(void)
@@ -271,6 +325,18 @@ int so_wii_start(const SoWiiSettings* settings)
     if (settings->root[0] != '\0') {
         so_platform_set_root(settings->root);
     }
+    s_local_badge = local_badge();
+    {
+        char t[8];
+        int n = so_read_file("/slippi/test_dev_tag.txt", t, sizeof(t) - 1);
+        if (n >= 3 && t[0] >= '0' && t[0] <= '3' && t[1] == ':') {
+            s_test_slot = t[0] - '0';
+            s_test_look = t[2] == '2' ? 2 : 1;
+            so_log("wii: test: the DEV tag (look %d) on port %d", s_test_look, s_test_slot + 1);
+        }
+    }
+    if (s_local_badge)
+        so_log("wii: this Wii's account wears the DEV tag (look %d)", s_local_badge);
     so_replay_enable(settings->replays);
     so_gamelog_enable(settings->online && settings->diagnostics);
     so_rollback_set(settings->online); /* online play is rollback only */

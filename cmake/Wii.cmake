@@ -219,7 +219,8 @@ list(REMOVE_ITEM _port_sources "${_melee_root}/wii/src/main.c"
                                 "${_melee_root}/wii/src/wifi.c"
                                 "${_melee_root}/wii/src/diag_dirty.c"
                                 "${_melee_root}/wii/src/diag_watch.c"
-                                "${_melee_root}/wii/src/fused.c")
+                                "${_melee_root}/wii/src/fused.c"
+                                "${_melee_root}/wii/src/hud.c")
 if(MELEE_ORIG_CODE)
     list(REMOVE_ITEM _port_sources "${_melee_root}/wii/src/mtx_ps.c")
 endif()
@@ -286,6 +287,7 @@ add_library(melee_port_ogc STATIC
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/launcher.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/launcher_settings.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/overlay.c>
+    $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/hud.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/fptest.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/fused.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_launcher_sources}>)
@@ -367,6 +369,10 @@ if(MELEE_ORIG_CODE)
                 # the frame's wait, which turns interrupts on again should they
                 # have been left off (wii/src/stall.c)
                 --redirect lb_80019894:OSDisableInterrupts:melee_wii_frame_wait_irq_off
+                # the name tags' step: where each port's tag is, for the DEV
+                # tag over it (wii/src/hud.c)
+                --redirect fn_802FCC44:Player_LoadPlayerCoords:melee_wii_tag_coords
+                --redirect fn_802FCC44:lbVector_WorldToScreen:melee_wii_tag_screen
                 --elf "${MELEE_DECOMP_ROOT}/build/GALE01/main.elf"
         DEPENDS "${_melee_root}/wii/tools/orig_image.py" "${_decomp_dol}"
                 "${MELEE_DECOMP_ROOT}/config/GALE01/symbols.txt"

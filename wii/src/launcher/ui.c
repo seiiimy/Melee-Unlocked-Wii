@@ -629,6 +629,20 @@ static void update_outcome(const char* title, unsigned int color, const char* li
  * dots change, every 400 ms. Drawn every frame (the canvas converted for the
  * TV on the CPU), it left the check little of the CPU, the likely reason
  * GitHub's answer did not come within the 10 s this waited then. */
+/* The release the check found, installed; then back to the Homebrew Channel (the new program starts from there) */
+static void install_update(void)
+{
+    char error[128];
+    if (update_install(update_progress, error, sizeof(error)) < 0) {
+        update_outcome("The update failed", RED, error, "Press A to continue");
+        return;
+    }
+    update_outcome("Updated", GREEN, "Start Melee for the Wii again from the Homebrew Channel.", "Press A to exit");
+    gfx_shutdown();
+    input_shutdown();
+    melee_wii_exit();
+}
+
 static void check_for_updates(void)
 {
     u32 start = so_time_ms();
@@ -671,18 +685,7 @@ static void check_for_updates(void)
         update_centred(&font_small, 320, GREY, "Press B to cancel");
         gfx_present();
     }
-    {
-        char error[128];
-        if (update_install(update_progress, error, sizeof(error)) < 0) {
-            update_outcome("The update failed", RED, error, "Press A to continue");
-            return;
-        }
-        update_outcome("Updated", GREEN, "Start Melee for the Wii again from the Homebrew Channel.",
-                       "Press A to exit");
-        gfx_shutdown();
-        input_shutdown();
-        melee_wii_exit();
-    }
+    install_update();
 }
 
 /* The main menu's "YouGame account": signed in, A signs in with another
@@ -931,12 +934,16 @@ static void settings(LauncherSettings* s)
     const int saved_delay = delay;
     int focus = 0, top = 0, focus_row = 0;
     Row rows[] = {
+        { "Launcher", "Auto update", ON_OFF, 2, &s->auto_update,
+          "Install a newer version by itself when the launcher starts." },
         { "Slippi Online", "Rumble", ON_OFF, 2, &rumble,
           "Controller rumble in online games." },
         { NULL, "Delay frames", DELAY, 5, &delay,
           "Auto picks it from the ping: fewer frames on a good connection, more on a worse one." },
         { NULL, "Early inputs", ON_OFF, 2, &s->early_inputs,
           "Use opponents' mid-frame inputs (Slippi 3.7, Melee Unlocked): fewer rollbacks." },
+        { NULL, "Network overlay", ON_OFF, 2, &s->net_overlay,
+          "Ping, delay frames, rollbacks and a ping graph in a corner of online games." },
         /* (no row for config.ini's delay_adjust=1, the delay following the ping during a
          * game too: slippi/so_exi.c has it, off and untested; a line in config.ini turns it on) */
         { "Melee (offline)", "Controller fix", FIX, 3, &s->controller_fix,
@@ -1308,6 +1315,16 @@ int launcher_ui(LauncherSettings* s)
     for (;;) {
         unsigned int in = input_poll();
         int pointed, item, focus = 0;
+        /* Auto update (owner 12-11; Settings, on): a newer release the start's check found is installed at
+         * once, once a start (a failed one is left to "Updates") */
+        {
+            static int auto_tried;
+            if (!auto_tried && s->auto_update && update_state() == UPDATE_AVAILABLE) {
+                auto_tried = 1;
+                so_log("update: auto update to %s", update_version());
+                install_update();
+            }
+        }
         in &= ~bailey_egg_feed(in); /* the code's last B / A is the egg's, not the menu's */
         /* rebuild the visible items from their prerequisites each frame, keeping
          * the cursor on the same item -- items appear and disappear live */

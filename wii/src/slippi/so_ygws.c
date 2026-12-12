@@ -1187,7 +1187,10 @@ static u32 SessionThread(void *unused)
 		done = id;
 		run_session(id);
 		so_mutex_lock(&s_lock);
-		if (s_session == id && s_state != SO_YGWS_FAILED && s_state != SO_YGWS_PEER)
+		/* (a finished sign-in stays SIGNED_IN for the launcher to see: set to IDLE
+		 * here at once, the launcher's frame never saw it and its sign-in waited a
+		 * minute on "Connecting", Seimy and MtnDewBatman 12-11) */
+		if (s_session == id && s_state != SO_YGWS_FAILED && s_state != SO_YGWS_PEER && s_state != SO_YGWS_SIGNED_IN)
 			s_state = SO_YGWS_IDLE;
 		so_mutex_unlock(&s_lock);
 	}

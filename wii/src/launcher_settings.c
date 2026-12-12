@@ -17,7 +17,7 @@ static const struct {
     K(mode),     K(skip),     K(controller_fix), K(pal),    K(mods),
     K(stages),   K(gameplay), K(screen),         K(safety), K(cheats),
     K(replays),  K(console),  K(xx_menu),       K(diagnostics),
-    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), K(net_overlay),
+    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), K(net_overlay), K(auto_update),
 #undef K
 };
 
@@ -28,6 +28,7 @@ void launcher_settings_default(LauncherSettings* s)
     s->replays = 1;
     s->console = 1;
     s->screen = LAUNCH_SCREEN_AUTO;
+    s->auto_update = 1;
 }
 
 static int clamp(int v, int lo, int hi)
@@ -67,6 +68,7 @@ int launcher_settings_load(LauncherSettings* s, const char* path)
     s->lag_reduction = clamp(s->lag_reduction, 0, 2);
     s->early_inputs = s->early_inputs != 0;
     s->net_overlay = s->net_overlay != 0;
+    s->auto_update = s->auto_update != 0;
     s->pal = s->pal != 0;
     s->mods = clamp(s->mods, 0, 3);
     s->stages = clamp(s->stages, 0, 2);

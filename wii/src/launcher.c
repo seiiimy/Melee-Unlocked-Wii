@@ -262,6 +262,11 @@ void melee_wii_launch(void)
         if (so.online && so.provider == 1 && yg_account(name, sizeof(name)) <= 0 && launcher_slippi_folder() >= 0) {
             so.provider = 0;
         }
+        /* MtnDewBatman 12-11 ("I only see Unranked"): signed in to YouGame, Online Play opens on YouGame's
+         * page, where Ranked is (Slippi's page has no Ranked on the Wii; Z still switches) */
+        else if (so.online && yg_account(name, sizeof(name)) > 0) {
+            so.provider = 1;
+        }
     }
     if (so.online && so.provider == 0 && launcher_slippi_folder() < 0) {
         /* (user.json gone since Slippi was last used: Online Play opens on

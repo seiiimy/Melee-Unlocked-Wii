@@ -441,8 +441,11 @@ static void draw_main(int focus_index, const SlippiStatus* st)
             snprintf(line, sizeof(line), "none: user.json in /apps/melee/slippi (%s)", melee_wii_drive_name());
         }
         card_status(cx + 14, cy + 36, "Slippi", st->have_account, line);
+        if (s_yg_signed_in) {
+            snprintf(line, sizeof(line), "signed in: %s (Ranked + Unranked)", s_yg_name[0] ? s_yg_name : "your account");
+        }
         card_status(cx + 14, cy + 62, "YouGame", s_yg_signed_in,
-                    s_yg_signed_in ? (s_yg_name[0] ? s_yg_name : "signed in") : "not signed in (free: YouGame)");
+                    s_yg_signed_in ? line : "not signed in (free: YouGame)");
         /* (MtnDewBatman 12-11: a Wii that is not online is told so, with where to look) */
         if (update_net_state() == -1) {
             card_status(cx + 14, cy + 88, "Connection", 0, "not online: Wii Settings > Internet > Connection Test");

@@ -67,6 +67,7 @@ typedef struct {
  * some 920 KB of pages written between captures, 270 KB differed in 1 KB
  * chunks and 160 KB in 256-byte ones (Dolphin, Final Destination), so the
  * savestates take a third to a quarter of the room whole pages did. */
+#include "so_piece_compare.h"
 #define BUF_SIZE 512u
 #define MAX_RECS 16384
 /* Each range has at most two partial pages. Each full page accounts
@@ -486,6 +487,30 @@ void melee_wii_window_wait(u32 index);
 #define WINDOW_AHEAD 6
 
 static int s_hash_by_window; /* hash_check: faster on this console */
+static int s_compare_mirror; /* chosen before save_all, fixed for the game */
+
+/* Forward compaction never overwrites an unread entry. On restore,
+ * history-only entries follow this prefix and must remain untouched. */
+static int compare_mirror(int count, int capture, int flags)
+{
+    int n = 0;
+    u32 bytes = 0;
+    for (int k = 0; k < count; ++k) {
+        int i = s_marked[k];
+        const Seg* g = &s_segs[i];
+        if (k && !(k & 511))
+            melee_wii_audio_guard();
+        int changed = so_piece_differs((const void*)g->ea, copy_of(g, s_cur[i]), g->len);
+        bytes += g->len;
+        if (flags)
+            s_changed_page[i] = changed;
+        if (changed)
+            s_marked[n++] = (u16)i;
+    }
+    if (capture)
+        s_hashed_bytes += bytes;
+    return n;
+}
 
 static void hash_list(int count)
 {
@@ -565,8 +590,27 @@ static void hash_check(void)
         same = melee_wii_copy_end() == 0 && sum_window == sum_cpu;
         window_us = (u32) (so_time_us() - t);
     }
+    /* copy_check left the same 512 KiB in MEM2. Sample a quarter
+     * in permuted order to avoid assuming sequential memory bandwidth.
+     * Only switch with a clear win, never while history is live. */
+    u32 different = 0, sampled = 0;
+    t = so_time_us();
+    for (u32 k = 0; k < n / 4; ++k) {
+        u32 off = ((k * 137u) % n) * BUF_SIZE;
+        different += so_piece_differs(data + off, s_area[1] + off, BUF_SIZE);
+        ++sampled;
+        if (k == 63 && so_time_us() - t >= cpu_us / 5) {
+            /* The partial sample already exceeded the full budget. */
+            break;
+        }
+    }
+    u32 compare_us = (u32)(so_time_us() - t);
     IRQ_Restore(level);
     s_hash_by_window = window_us != 0 && same && window_us < cpu_us;
+    s_compare_mirror = !s_hash_by_window && sampled == n/4 && !different && compare_us && compare_us < cpu_us/5;
+    so_log("rollback: %u KB mirror comparison %u us, %u differences, using %s",
+           (unsigned)(sampled * BUF_SIZE / 1024), (unsigned)compare_us, (unsigned)different,
+           s_compare_mirror ? "exact bytes" : "hashes");
     so_log("rollback: hashing 512 KB: %u us by the CPU, %u us through the locked cache%s; by the %s", (unsigned) cpu_us,
            (unsigned) window_us, same ? "" : " (NOT the same: not used)",
            s_hash_by_window ? "locked cache" : "CPU");
@@ -946,16 +990,16 @@ void so_rollback_end_game(void)
         }
         if (s_stats.captures) {
             u32 n = s_stats.captures;
-            so_log("rollback: a savestate's average: %u us (%u finding the written pages, %u hashing them, %u "
-                   "copying, %u clearing); %u pages written, %u KB hashed",
+            so_log("rollback: a savestate's average: %u us (%u finding the written pages, %u checking them, %u "
+                   "copying, %u clearing); %u pages written, %u KB checked",
                    (unsigned) (s_sum.total_us / n), (unsigned) (s_sum.pages_us / n), (unsigned) (s_sum.hash_us / n),
                    (unsigned) (s_sum.copy_us / n), (unsigned) (s_sum.clear_us / n), (unsigned) (s_written_pages / n),
                    (unsigned) (s_hashed_bytes / n / 1024));
         }
         if (s_stats.loads) {
             u32 n = s_stats.loads;
-            so_log("rollback: a load's average: %u us (%u finding its pieces, %u hashing, %u copying, %u the rest); %u "
-                   "pieces hashed, %u put back unhashed",
+            so_log("rollback: a load's average: %u us (%u finding its pieces, %u checking, %u copying, %u the rest); %u "
+                   "pieces checked, %u put back unhashed",
                    (unsigned) (s_lsum.total_us / n), (unsigned) (s_lsum.pages_us / n), (unsigned) (s_lsum.hash_us / n),
                    (unsigned) (s_lsum.copy_us / n),
                    (unsigned) ((s_lsum.total_us - s_lsum.pages_us - s_lsum.hash_us - s_lsum.copy_us) / n),
@@ -1070,7 +1114,7 @@ static void save_all(void)
     int again = 0;
     MARK(16);
     for (int i = 0; i < s_seg_count; i++) {
-        s_hash[i] = piece_hash(&s_segs[i]);
+        s_hash[i] = s_compare_mirror ? 0 : piece_hash(&s_segs[i]);
     }
     MARK(17);
     do {
@@ -1199,17 +1243,19 @@ void so_savestate_capture(s32 frame)
     cand = mark_written(CHECKS);
     t_pages = so_time_us();
     melee_wii_audio_guard();
-    hash_list(cand);
-    for (int k = 0; k < cand; k++) {
-        int i = s_marked[k];
-        s_hashed_bytes += s_segs[i].len;
-        /* The compacted prefix never overtakes the read cursor. Keep
-         * its hashes paired for both the normal copy and the retry. */
-        if (CHECKS)
-            s_changed_page[i] = s_live[k] != s_hash[i];
-        if (s_live[k] != s_hash[i]) {
-            s_marked[n] = (u16) i;
-            s_live[n++] = s_live[k];
+    if (s_compare_mirror) {
+        n = compare_mirror(cand, 1, CHECKS);
+    } else {
+        hash_list(cand);
+        for (int k = 0; k < cand; k++) {
+            int i = s_marked[k];
+            s_hashed_bytes += s_segs[i].len;
+            if (CHECKS)
+                s_changed_page[i] = s_live[k] != s_hash[i];
+            if (s_live[k] != s_hash[i]) {
+                s_marked[n] = (u16) i;
+                s_live[n++] = s_live[k];
+            }
         }
     }
     if (CHECKS && s_stats.captures % CHECK_EVERY == CHECK_EVERY - 1 && s_stats.checks < 20) {
@@ -1248,7 +1294,8 @@ void so_savestate_capture(s32 frame)
             r->hash_lo = (u32) s_hash[i];
             s_cur[i] = s_free[--s_free_count];
         }
-        s_hash[i] = s_live[k];
+        if (!s_compare_mirror)
+            s_hash[i] = s_live[k];
         melee_wii_copy(copy_of(g, s_cur[i]), (const u8*) g->ea, g->len);
         bytes += g->len;
         note_piece(g);
@@ -1406,14 +1453,18 @@ void so_savestate_load(s32 frame, const u8* preserve)
             s_marked[hashed++] = i;
         }
     }
-    hash_list(hashed);
     /* Only traverse restores in the copy loop. Keep the unconditional
      * suffix, including segments restored from older history. */
     int changed = 0;
-    for (int k = 0; k < hashed; k++) {
-        int i = s_marked[k];
-        if (s_live[k] != s_hash[i])
-            s_marked[changed++] = (u16) i;
+    if (s_compare_mirror) {
+        changed = compare_mirror(hashed, 0, 0);
+    } else {
+        hash_list(hashed);
+        for (int k = 0; k < hashed; k++) {
+            int i = s_marked[k];
+            if (s_live[k] != s_hash[i])
+                s_marked[changed++] = (u16) i;
+        }
     }
     if (changed != hashed)
         memmove(s_marked + changed, s_marked + hashed, (total - hashed) * sizeof(*s_marked));
@@ -1432,7 +1483,8 @@ void so_savestate_load(s32 frame, const u8* preserve)
                 if (!again && has_reads && merge_landed(image, g, s_caps[target].serial)) {
                     /* The rest of this segment still belongs to the target. */
                     memcpy((u8*) g->ea, image, g->len);
-                    s_hash[i] = piece_hash(g);
+                    if (!s_compare_mirror)
+                        s_hash[i] = piece_hash(g);
                     s_landed_kept++;
                 } else {
                     melee_wii_copy((u8*) g->ea, image, g->len);

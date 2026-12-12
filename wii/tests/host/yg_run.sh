@@ -11,6 +11,10 @@ for cc in gcc powerpc-linux-gnu-gcc; do
 	$cc -std=gnu99 -O2 -Wall -I$T -I$S -o $B/yg_msg_test.$cc $T/yg_msg_test.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c
 done
 $B/yg_msg_test.gcc
+# Cancelled or superseded HTTP responses cannot revive searches or upload outages.
+gcc -std=gnu99 -O2 -flto -fwhole-program -I$T -I$S -Ilibs/bearssl/inc \
+    $T/yg_cancel_test.c -o $B/yg_cancel_test
+$B/yg_cancel_test
 # Ranked's best-of-3 set (so_yg_ranked.c, Melee Unlocked's Set cases), native and big-endian
 for cc in gcc powerpc-linux-gnu-gcc; do
 	$cc -std=gnu99 -O2 -Wall -Wextra -I$T -I$S -o $B/yg_ranked_test.$cc $T/yg_ranked_test.c $S/so_yg_ranked.c $S/so_json.c $S/so_util.c

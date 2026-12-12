@@ -4,7 +4,6 @@
  */
 #include "so_suggest.h"
 #include "string.h"
-#include <math.h>
 
 #define MAX_LEAD_FRAMES 120	/* further past the latest real input: garbage */
 #define MAX_STORED 64	/* per player; the oldest goes first */
@@ -27,7 +26,7 @@ typedef struct {
 	s32 latest_frame;
 	u8 latest_pad[SO_SUGGEST_PAD];
 	u32 worse_bucket;	/* in frames' worth of draining */
-	u32 mistakes;
+	u32 mistakes, evaluated, improved, button_errors;
 	int ignored;
 } Remote;
 
@@ -136,7 +135,7 @@ void so_suggest_on_suggestion(int remote, s32 target, u32 seq, const u8 pad[SO_S
 	r = &g.r[remote];
 	g.received++;
 	latest = r->has_real ? r->latest_frame : 0;
-	if (!r->ignored && target > latest && target <= latest + MAX_LEAD_FRAMES) {
+	if (!r->ignored && target > latest && (u32)target - (u32)latest <= MAX_LEAD_FRAMES) {
 		if (r->count == MAX_STORED) {
 			memmove(&r->s[0], &r->s[1], (MAX_STORED - 1) * sizeof(Suggestion));
 			r->count--;
@@ -177,6 +176,11 @@ void so_suggest_on_input(int remote, s32 frame, const u8 pad[SO_SUGGEST_PAD])
 		r->worse_bucket--;
 	if ((s = best(r, frame - 1, frame)) != NULL && had && prev_frame == frame - 1) {
 		u32 cost = worse_cost(prev_pad, s->pad, pad);
+		r->evaluated++;
+		if (cost == WRONG_BUTTON_COST)
+			r->button_errors++;
+		if (!cost && worse_cost(s->pad, prev_pad, pad))
+			r->improved++;
 		r->worse_bucket += cost * FRAMES_PER_DRAINED_POINT;
 		if (cost)
 			r->mistakes++;
@@ -228,8 +232,14 @@ void so_suggest_log(void)
 {
 	int i, ignored = 0;
 	lock();
-	for (i = 0; i < g.remotes; i++)
-		ignored += g.r[i].ignored;
+	for (i = 0; i < g.remotes; i++) {
+		const Remote *r = &g.r[i];
+		ignored += r->ignored;
+		if (r->evaluated)
+			so_log("suggest: remote %d evaluated=%u better=%u worse=%u button_errors=%u", i,
+				(unsigned)r->evaluated, (unsigned)r->improved,
+				(unsigned)r->mistakes, (unsigned)r->button_errors);
+	}
 	if (g.enabled || g.received)
 		so_log("suggest: early inputs %s: %u mid-frame inputs received, used in %u answers, %d players ignored",
 			g.enabled ? "on" : "off", (unsigned)g.received, (unsigned)g.predicted, ignored);
@@ -249,9 +259,12 @@ static u32 s_sent_kept;
 
 void so_suggest_set_sending(int on)
 {
-	s_sending = on;
+	s_sending = 0;
+	__asm__ volatile("" ::: "memory");
 	s_have_last = 0;
 	s_taken = s_written;
+	__asm__ volatile("" ::: "memory");
+	s_sending = on;
 }
 
 int so_suggest_sending(void)
@@ -259,36 +272,18 @@ int so_suggest_sending(void)
 	return s_sending;
 }
 
-/* the sticks as the game sees them, in units of 1/80, pulled back inside the
- * unit circle */
-static void sticks(const u8 *pad, float out[4])
+/* SI interrupt path. Compare the squared axis after radial clamping to
+ * radius 80. All products fit in 28 bits even at (-128, -128). */
+static unsigned stick_ranges(int x, int y, int down)
 {
-	int i;
-	for (i = 0; i < 2; i++) {
-		float x = (float)(s8)pad[2 + i * 2], y = (float)(s8)pad[3 + i * 2];
-		float len = sqrtf(x * x + y * y);
-		float scale = len > 80.0f ? 80.0f / len : 1.0f;
-		out[i * 2] = x * scale;
-		out[i * 2 + 1] = y * scale;
-	}
-}
-
-static int in_range(int range, const float v[4])
-{
-	switch (range) {
-	case 0: return fabsf(v[0]) >= 23.0f;	/* past the deadzone */
-	case 1: return fabsf(v[1]) >= 23.0f;
-	case 2: return v[0] >= 64.0f;	/* dash right, 0.8 */
-	case 3: return v[0] <= -64.0f;	/* dash left */
-	case 4: return v[1] >= 53.0f;	/* tap jump, 0.6625 */
-	case 5: return v[1] <= -56.0f;	/* crouch, -0.7 */
-	case 6: return fabsf(v[2]) >= 23.0f;
-	case 7: return fabsf(v[3]) >= 23.0f;
-	case 8: return v[2] >= 64.0f;	/* side smashes */
-	case 9: return v[2] <= -64.0f;
-	case 10: return v[3] >= 53.0f;	/* up and down smash */
-	default: return v[3] <= -53.0f;
-	}
+	int radius = x*x + y*y;
+	int xx = x*x * 6400, yy = y*y * 6400;
+	if (radius < 6400)
+		radius = 6400;
+	return (xx >= 23*23*radius) | ((yy >= 23*23*radius) << 1)
+		| (xx >= 64*64*radius ? (x > 0 ? 4 : 8) : 0)
+		| (y > 0 ? (yy >= 53*53*radius ? 16 : 0)
+		         : (yy >= down*down*radius ? 32 : 0));
 }
 
 /* Melee Unlocked's is_meaningful_change (Slippi 3.7.0's rules): pressing or
@@ -297,18 +292,21 @@ static int in_range(int range, const float v[4])
  * range. Moving back out is not sent: the real input brings that. */
 int so_suggest_meaningful(const u8 prev[SO_SUGGEST_PAD], const u8 next[SO_SUGGEST_PAD])
 {
-	float before[4], after[4];
 	int i;
 	if (((prev[0] ^ next[0]) & 0x1F) != 0 || ((prev[1] ^ next[1]) & 0x70) != 0)
 		return 1;
 	for (i = 6; i < 8; i++)
 		if ((prev[i] > TRIGGER_DEADZONE) != (next[i] > TRIGGER_DEADZONE))
 			return 1;
-	sticks(prev, before);
-	sticks(next, after);
-	for (i = 0; i < 12; i++)
-		if (!in_range(i, before) && in_range(i, after))
+	for (i = 2; i <= 4; i += 2) {
+		if (prev[i] == next[i] && prev[i+1] == next[i+1])
+			continue;
+		int down = i == 2 ? 56 : 53;
+		unsigned before = stick_ranges((s8)prev[i], (s8)prev[i+1], down);
+		unsigned after = stick_ranges((s8)next[i], (s8)next[i+1], down);
+		if (after & ~before)
 			return 1;
+	}
 	return 0;
 }
 
@@ -319,6 +317,7 @@ void so_suggest_poll_pad(const u8 pad[SO_SUGGEST_PAD])
 	if (s_have_last && so_suggest_meaningful(s_last, pad)) {
 		u32 w = s_written + 1;
 		memcpy(s_buf[w & 1], pad, SO_SUGGEST_PAD);
+		__asm__ volatile("" ::: "memory");
 		s_written = w;
 	}
 	memcpy(s_last, pad, SO_SUGGEST_PAD);
@@ -330,7 +329,13 @@ int so_suggest_take(u8 pad[SO_SUGGEST_PAD], u32 *seq)
 	u32 w = s_written;
 	if (w == s_taken)
 		return 0;
+	/* A delayed consumer can be preempted through both slots. Drop
+	 * the torn hint and let the next poll take the latest one. */
+	__asm__ volatile("" ::: "memory");
 	memcpy(pad, s_buf[w & 1], SO_SUGGEST_PAD);
+	__asm__ volatile("" ::: "memory");
+	if (s_written != w)
+		return 0;
 	s_taken = w;
 	*seq = ++s_sent_kept;
 	return 1;

@@ -3,6 +3,7 @@
  * libogc's GXRModeObj are the same structure. */
 
 #include "melee_wii.h"
+#include "match_pacing.h"
 #include "ogc_bridge.h"
 
 #include <dolphin/gx/GXStruct.h>
@@ -157,11 +158,35 @@ void VIFlush(void)
     VIDEO_Flush();
 }
 
+volatile int melee_pacing_active;
+volatile MatchCadence melee_audio_cadence;
+static volatile MatchCadence s_submit;
+
+void melee_wii_pacing_start(void)
+{
+    melee_pacing_active = 0;
+    s_submit = (MatchCadence){0};
+    melee_audio_cadence = (MatchCadence){0};
+    melee_pacing_active = 1;
+}
+
+void melee_wii_pacing_finish(u32* out)
+{
+    melee_pacing_active = 0;
+    out[0] = s_submit.count;
+    out[1] = s_submit.late;
+    out[2] = s_submit.worst;
+    out[3] = melee_audio_cadence.count;
+    out[4] = melee_audio_cadence.late;
+    out[5] = melee_audio_cadence.worst;
+}
+
 void VISetNextFrameBuffer(void* fb)
 {
     if (melee_wii_hud_paint != NULL) {
         melee_wii_hud_paint(fb);
     }
+    cadence_sample(&s_submit, 20);
     VIDEO_SetNextFramebuffer(fb);
     melee_wii_stall_frame();
 }

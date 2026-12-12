@@ -725,6 +725,8 @@ void melee_wii_screen_mark(unsigned int n) __attribute__((weak));
 static u32 s_reentries; /* (reentered_b0, below) */
 /* The raw pad queue (HSD's PadLibData raw reads: size, -, index, count) */
 #define RAW_PADS_ADDR 0x804C1F78u
+void melee_wii_pacing_start(void) __attribute__((weak));
+void melee_wii_pacing_finish(u32* out) __attribute__((weak));
 static u32 s_lag_skips, s_lag_run;
 /* (the diagnostics' record of a game, so_gamelog.c) */
 static u8 s_game_delay;
@@ -777,6 +779,13 @@ static void log_game(void)
 		so_gamelog_note("slow_polls=%u max_gap_us=%u max_answer_us=%u slow_answers=%u max_lock_us=%u pad_reads_waited=%u",
 			(unsigned)x.game.slow_polls, (unsigned)x.game.max_gap_us, (unsigned)x.game.max_answer_us,
 			(unsigned)x.game.slow_answers, (unsigned)x.game.max_lock_us, (unsigned)s_lag_skips);
+	}
+	if (melee_wii_pacing_finish) {
+		u32 p[6];
+		melee_wii_pacing_finish(p);
+		so_log("cadence: %u framebuffer submits, %u gaps >20ms, max %u us; %u audio IRQs, %u gaps >7ms, max %u us",
+			(unsigned)p[0], (unsigned)p[1], (unsigned)((u64)p[2] * 4 / 243),
+			(unsigned)p[3], (unsigned)p[4], (unsigned)((u64)p[5] * 4 / 243));
 	}
 	so_log("game over: %u frames in %u ms (%u at 59.94 fps); waited %u frames (%u frames waited, longest %u), ping %u us",
 		(unsigned)x.game.frames, (unsigned)(us / 1000), (unsigned)expected, (unsigned)x.game.skips,
@@ -906,6 +915,8 @@ static void on_online_inputs(const u8 *p)
 		MARK(53);
 		s_reentries = 0;
 		s_lag_skips = s_lag_run = 0;
+		if (melee_wii_pacing_start)
+			melee_wii_pacing_start();
 		s_again_frame = 0;
 		/* (online play is rollback only: a game without savestates ends) */
 		x.no_savestates = so_rollback_enabled() && !so_rollback_active();

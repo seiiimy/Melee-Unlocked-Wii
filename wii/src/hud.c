@@ -57,9 +57,18 @@ static int s_fbw = 640, s_fbh = 480;
 /* Settings' switches (slippi/so_wii.c): 1 the DEV tag, 2 the character select code, 4 the network panel.
  * Off, nothing here runs (the crash at a real Wii's game start, 12-11, came with this file) */
 static volatile int s_hud_on;
+static u8* s_panel_pix;
 
 void melee_wii_hud_enable(int mask)
 {
+    /* Never allocate in the online input path. Keep the panel optional. */
+    if ((mask & 4) && !s_panel_pix) {
+        s_panel_pix = memalign(32, PANEL_W * PANEL_H * 4);
+        if (!s_panel_pix) {
+            mask &= ~4;
+            OSReport("Net overlay disabled: insufficient memory\n");
+        }
+    }
     s_hud_on = mask;
 }
 
@@ -75,7 +84,6 @@ typedef struct Sprite {
  * thread: MEM2 is short on a real Wii, Seimy 12-11) */
 static u8 s_badge_pix[4][BADGE_W * BADGE_H * 4] __attribute__((aligned(32)));
 static Sprite s_badge[4];
-static u8* s_panel_pix;
 static Sprite s_panel;
 static u8* s_face_pix[2];
 static volatile int s_face_wanted;
@@ -89,7 +97,7 @@ static volatile u32 s_css_until;
 
 static int in_mem1(u32 a)
 {
-    return !(a & 3u) && a >= 0x80000000u && a <= 0x817fffd4u;
+    return !(a & 3u) && a >= 0x80004000u && a <= 0x817fffd4u;
 }
 
 /* ---- colours ------------------------------------------------------------ */
@@ -166,16 +174,25 @@ static void blit(u32* fb, const Sprite* s)
     }
 }
 
-static int s_y0, s_y1;
-
-static void cover(const Sprite* s)
+/* Only touch cache lines containing the visible part of a sprite.
+ * Invalidate every rectangle before drawing any, so an overlapping
+ * panel cannot discard previously drawn tags. Flush once at the end. */
+static void sprite_cache(u32* fb, const Sprite* s, int flush)
 {
-    int a = s->y < 0 ? 0 : s->y, b = s->y + s->h > s_fbh ? s_fbh : s->y + s->h;
-    if (a < s_y0) {
-        s_y0 = a;
-    }
-    if (b > s_y1) {
-        s_y1 = b;
+    int x0 = s->x < 0 ? 0 : s->x;
+    int x1 = s->x + s->w > s_fbw ? s_fbw : s->x + s->w;
+    int y0 = s->y < 0 ? 0 : s->y;
+    int y1 = s->y + s->h > s_fbh ? s_fbh : s->y + s->h;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    for (int y = y0; y < y1; ++y) {
+        u32 row = (u32)fb + (u32)y * s_fbw * 2;
+        u32 start = (row + 2 * x0) & ~31u;
+        u32 end = (row + 2 * x1 + 31u) & ~31u;
+        if (flush)
+            DCFlushRangeNoSync((void*)start, end - start);
+        else
+            DCInvalidateRange((void*)start, end - start);
     }
 }
 
@@ -191,28 +208,22 @@ void melee_wii_hud_paint(void* frame)
     }
     u32 now = VIGetRetraceCount(), a = (u32) frame;
     Sprite faces[FACES_MAX];
-    int nfaces = 0, any = 0;
+    const Sprite* active[FACES_MAX + 5];
+    int nfaces = 0, count = 0;
     u32* fb;
-    if (a == 0) {
+    if (!a || (a & 31u) || (a >= 0x14000000u && a < 0x80000000u)) {
         return;
     }
     if (a < 0x80000000u) {
         a |= 0x80000000u; /* (a physical address: its cached view) */
     }
     a &= ~0x40000000u;
+    const u32 bytes = (u32) s_fbw * s_fbh * 2;
+    if (!((a >= 0x80004000u && a <= 0x81800000u - bytes) ||
+          (a >= 0x90000000u && a <= 0x94000000u - bytes))) {
+        return;
+    }
     fb = (u32*) a;
-    s_y0 = s_fbh;
-    s_y1 = 0;
-    for (int i = 0; i < 4; i++) {
-        if (live(&s_badge[i], now)) {
-            cover(&s_badge[i]);
-            any = 1;
-        }
-    }
-    if (live(&s_panel, now)) {
-        cover(&s_panel);
-        any = 1;
-    }
     if ((s32) (s_css_until - now) > 0 && s_face_made) {
         int n = s_face_count;
         for (int i = 0; i < n && i < FACES_MAX; i++) {
@@ -221,30 +232,23 @@ void melee_wii_hud_paint(void* frame)
             f->w = f->h = FACE;
             f->x = s_faces[i].x;
             f->y = s_faces[i].y;
-            cover(f);
-            any = 1;
+            active[count++] = f;
         }
     }
-    if (!any || s_y1 <= s_y0) {
+    for (int i = 0; i < 4; i++)
+        if (live(&s_badge[i], now))
+            active[count++] = &s_badge[i];
+    if (live(&s_panel, now))
+        active[count++] = &s_panel;
+    if (!count)
         return;
-    }
-    {
-        /* the GPU wrote these lines past the cache: read them from memory */
-        u32 from = (u32) (fb + s_y0 * (s_fbw / 2)), len = (u32) ((s_y1 - s_y0) * s_fbw * 2);
-        DCInvalidateRange((void*) (from & ~31u), (len + (from & 31u) + 31u) & ~31u);
-        for (int i = 0; i < nfaces; i++) {
-            blit(fb, &faces[i]);
-        }
-        for (int i = 0; i < 4; i++) {
-            if (live(&s_badge[i], now)) {
-                blit(fb, &s_badge[i]);
-            }
-        }
-        if (live(&s_panel, now)) {
-            blit(fb, &s_panel);
-        }
-        DCFlushRange((void*) (from & ~31u), (len + (from & 31u) + 31u) & ~31u);
-    }
+    for (int i = 0; i < count; ++i)
+        sprite_cache(fb, active[i], 0);
+    for (int i = 0; i < count; ++i)
+        blit(fb, active[i]);
+    for (int i = 0; i < count; ++i)
+        sprite_cache(fb, active[i], 1);
+    __asm__ volatile("sync" ::: "memory");
 }
 
 void melee_wii_hud_mode(int fb_width, int xfb_height)
@@ -428,6 +432,8 @@ static void badge_make(int slot, float x, float y, int style)
     u8* pix = s_badge_pix[slot];
     Sprite* sp = &s_badge[slot];
     const float ox = floorf(left_px) - 2.0f, oy = floorf(cy_px) - (float) (BADGE_H / 2);
+    sp->until = 0;
+    __asm__ volatile("" ::: "memory");
     memset(pix, 0, BADGE_W * BADGE_H * 4);
     /* (in the picture: from its corner) */
     const float l = left_px - ox, cy = cy_px - oy;
@@ -460,6 +466,7 @@ static void badge_make(int slot, float x, float y, int style)
     sp->h = BADGE_H;
     sp->x = (int) ox;
     sp->y = (int) oy;
+    __asm__ volatile("" ::: "memory");
     sp->until = VIGetRetraceCount() + 3;
 }
 
@@ -499,7 +506,7 @@ void melee_wii_tag_coords(s32 slot, Vec* out)
 {
     Player_LoadPlayerCoords(slot, out);
     s_tag_slot = -1;
-    if (slot >= 0 && slot < 4 && so_wii_player_badge != NULL &&
+    if ((s_hud_on & 1) && slot >= 0 && slot < 4 && so_wii_player_badge != NULL &&
         so_wii_player_badge(slot, slot == first_human()) > 0) {
         s_tag_slot = slot;
         hide_letters(slot);
@@ -568,7 +575,7 @@ static void text(u8* pix, int w, int h, int x, int y, u32 rgb, const char* s)
 static u16 s_ping_ms[GRAPH];
 static u8 s_mark[GRAPH]; /* 1 a rollback that frame, 2 a wait */
 static int s_graph_at;
-static u32 s_last_loads, s_last_waits, s_rollbacks, s_waits_shown;
+static u32 s_last_loads, s_last_waits, s_rollbacks;
 static s32 s_last_frame = -999;
 
 void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
@@ -576,12 +583,14 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
     if (!(s_hud_on & 4)) {
         return;
     }
-    u32 ping = (ping_us + 500) / 1000;
-    int fresh = frame < s_last_frame || frame > s_last_frame + 120;
+    u32 ping = ping_us >= 999000 ? 999 : (ping_us + 500) / 1000;
+    int fresh = loads < s_last_loads || waited < s_last_waits ||
+                (frame < s_last_frame && (u32) s_last_frame - (u32) frame > 15) ||
+                (frame > s_last_frame && (u32) frame - (u32) s_last_frame > 120);
     if (so_wii_net_overlay == NULL || !so_wii_net_overlay()) {
         return;
     }
-    if (frame == s_last_frame) {
+    if (!fresh && frame <= s_last_frame) {
         return; /* (a rollback's frames again) */
     }
     if (fresh) {
@@ -598,28 +607,28 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
     s_rollbacks += loads - s_last_loads;
     s_last_loads = loads;
     s_last_waits = waited;
-    s_waits_shown = waited;
-    if (frame % 4 == 0 || fresh) {
-        char line[64];
-        u8* pix;
-        if (s_panel_pix == NULL && (s_panel_pix = (u8*) memalign(32, PANEL_W * PANEL_H * 4)) == NULL) {
-            return;
-        }
-        pix = s_panel_pix;
+    if (frame % 8 == 0 || fresh) {
+        char line[24];
+        u8* pix = s_panel_pix;
         const u32 ping_col = ping < 60 ? 0x7CFC8A : ping < 120 ? 0xFFE066 : 0xFF6B6B;
-        for (int i = 0; i < PANEL_W * PANEL_H; i++) { /* the panel's dark back */
-            u8* p = pix + i * 4;
-            yuv(0x0A0D18, p);
-            p[3] = 170;
-        }
-        snprintf(line, sizeof(line), "Ping %u ms", (unsigned) ping);
+        /* VI can interrupt this draw. Publish only the complete panel. */
+        s_panel.until = 0;
+        __asm__ volatile("" ::: "memory");
+        u8 bg[4];
+        yuv(0x0A0D18, bg);
+        bg[3] = 170;
+        for (int i = 0; i < PANEL_W * PANEL_H; i++)
+            memcpy(pix + i * 4, bg, 4);
+        snprintf(line, sizeof(line), "%u ms", (unsigned) ping);
         text(pix, PANEL_W, PANEL_H, 6, 2, ping_col, line);
-        snprintf(line, sizeof(line), "Delay %u", (unsigned) delay);
-        text(pix, PANEL_W, PANEL_H, 104, 2, 0xFFFFFF, line);
-        snprintf(line, sizeof(line), "Rollbacks %u", (unsigned) s_rollbacks);
+        snprintf(line, sizeof(line), "Delay %u", (unsigned) (delay > 99 ? 99 : delay));
+        text(pix, PANEL_W, PANEL_H, 90, 2, 0xFFFFFF, line);
+        snprintf(line, sizeof(line), "RB %u%s", (unsigned) (s_rollbacks > 9999 ? 9999 : s_rollbacks),
+                 s_rollbacks > 9999 ? "+" : "");
         text(pix, PANEL_W, PANEL_H, 6, 19, 0xFFFFFF, line);
-        snprintf(line, sizeof(line), "Waits %u", (unsigned) s_waits_shown);
-        text(pix, PANEL_W, PANEL_H, 104, 19, s_waits_shown ? 0xFFE066 : 0xFFFFFF, line);
+        snprintf(line, sizeof(line), "Wait %u%s", (unsigned) (waited > 999 ? 999 : waited),
+                 waited > 999 ? "+" : "");
+        text(pix, PANEL_W, PANEL_H, 90, 19, waited ? 0xFFE066 : 0xFFFFFF, line);
         /* the graph: the ping of the last 160 frames (up to 200 ms), the
          * rollbacks red, the waits yellow */
         for (int i = 0; i < GRAPH; i++) {
@@ -643,6 +652,7 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
         s_panel.x = (s_fbw * 6 / 100) & ~1; /* inside a TV's overscan */
         s_panel.y = s_fbh * 6 / 100;
     }
+    __asm__ volatile("" ::: "memory");
     s_panel.until = VIGetRetraceCount() + 10;
 }
 

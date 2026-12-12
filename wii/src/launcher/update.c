@@ -153,7 +153,6 @@ int update_net_state(void)
 static char s_version[40], s_error[96];
 static char s_zip_url[512];
 static u8 s_sha256[32];
-static int s_have_sha;
 
 static void failed(const char* text)
 {
@@ -205,17 +204,15 @@ static int read_release(const char* text, u32 len)
         }
         so_json_get_string(&a, "browser_download_url", s_zip_url, sizeof(s_zip_url), "");
         so_json_get_string(&a, "digest", digest, sizeof(digest), "");
-        s_have_sha = 0;
-        if (strncmp(digest, "sha256:", 7) == 0 && strlen(digest) == 7 + 64) {
-            s_have_sha = 1;
-            for (int k = 0; k < 32; k++) {
-                int v = hex_byte(digest + 7 + 2 * k);
-                if (v < 0) {
-                    s_have_sha = 0;
-                    break;
-                }
-                s_sha256[k] = (u8) v;
+        if (strncmp(digest, "sha256:", 7) != 0 || strlen(digest) != 7 + 64) {
+            return -1;
+        }
+        for (int k = 0; k < 32; k++) {
+            int v = hex_byte(digest + 7 + 2 * k);
+            if (v < 0) {
+                return -1;
             }
+            s_sha256[k] = (u8) v;
         }
         return s_zip_url[0] ? 0 : -1;
     }
@@ -262,7 +259,7 @@ static u32 CheckThread(void* unused)
     }
     if (read_release((const char*) body, len) < 0) {
         free(body);
-        failed("The update page has no release zip");
+        failed("Missing or invalid release ZIP or SHA-256");
         return 0;
     }
     free(body);
@@ -462,7 +459,7 @@ int update_install(void (*progress)(const char* what, int done, int total), char
     {
         return -1;
     }
-    if (s_have_sha) {
+    {
         br_sha256_context sha;
         br_sha256_init(&sha);
         br_sha256_update(&sha, zip, zip_len);

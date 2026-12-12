@@ -45,7 +45,7 @@ int main(int argc, char **argv)
 	memset(&servers, 0, sizeof(servers));
 	search.mode = SO_MODE_UNRANKED;
 	if (argc > 5 && !strcmp(argv[4], "ranked"))
-		cfg.yg_ranked = 1;	/* Ranked plays Unranked's screens */
+		search.mode = SO_MODE_RANKED;
 	if (argc > 5 && !strcmp(argv[4], "direct")) {
 		/* the code as the game hands it over: full-width Shift-JIS */
 		const char *c = argv[5];
@@ -80,47 +80,69 @@ int main(int argc, char **argv)
 			const SoMatchResult *r = so_yg_result();
 			const SoMmPlayer *o = &r->players[1 - r->local_player_index];
 			char ip[16];
-			u32 i, got = 0, rtt_sum = 0, rtt_max = 0, t0, pings;
+			u32 i, got = 0, rtt_sum = 0, rtt_max = 0, pings;
+			u32 sent_at[3000], last_sent = 0, late = 0;
+			u8 answered[3000] = {0};
 			so_format_ipv4(o->addr, ip, sizeof(ip));
 			printf("[%u] MATCHED match=%s me=port%d host=%d opponent=%s at %s:%u\n", port, r->match_id,
 				r->local_player_index + 1, r->is_host, o->display_name, ip, (unsigned)o->udp_port);
 			/* the path the netplay will use: ping/pong both ways */
-			t0 = so_time_ms();
 			{
 				const char *e = getenv("YG_PINGS");
 				pings = e ? (u32)atoi(e) : 20;
 			}
-			for (i = 0; i < pings && so_time_ms() - t0 < 60000;) {
+			if (!pings || pings > 3000)
+				return 1;
+			/* Keep both peers answering while the last relay round trips
+			 * complete. Sleeping after printing the result lost those replies. */
+			i = 0;
+			while (i < pings || so_time_ms() - last_sent < 1500) {
 				u8 b[64];
 				u32 a, sent = so_time_ms(), now;
 				u16 p;
 				int n;
-				b[0] = 'P';
-				memcpy(b + 1, &sent, 4);
-				so_socket_send(o->addr, o->udp_port, b, 5);
-				so_sleep_us(20000);
+				if (i < pings && (!i || sent - last_sent >= 20)) {
+					b[0] = 'P';
+					memcpy(b + 1, &sent, 4);
+					sent_at[i++] = last_sent = sent;
+					so_socket_send(o->addr, o->udp_port, b, 5);
+				}
+				so_sleep_us(2000);
 				while ((n = so_socket_receive(&a, &p, b, sizeof(b), NULL)) > 0) {
 					if (b[0] == 'P' && n == 5) {
 						b[0] = 'R';
 						so_socket_send(a, p, b, 5);
 					} else if (b[0] == 'R' && n == 5) {
-						u32 then;
+						u32 then, j;
 						memcpy(&then, b + 1, 4);
 						now = so_time_ms();
+						for (j = i; j && sent_at[j - 1] != then; --j) {}
+						if (!j || answered[j - 1])
+							continue;
+						answered[j - 1] = 1;
+						if (i == pings && now - last_sent > 20)
+							late++;
 						rtt_sum += now - then;
 						if (now - then > rtt_max)
 							rtt_max = now - then;
 						got++;
 					}
 				}
-				i++;
 			}
+			printf("[%u] replies beyond final 20 ms window: %u\n", port, late);
+			for (i = 0; i < pings; ++i)
+				if (!answered[i])
+					printf("[%u] missing probe %u of %u\n", port, i + 1, pings);
 			printf("[%u] path: %u/%u pongs, rtt avg %u ms max %u ms\n", port, got, pings, got ? rtt_sum / got : 0, rtt_max);
-			if (cfg.yg_ranked) {
+			if (search.mode == SO_MODE_RANKED) {
 				/* the set: each game started (its key as both games agreed it) and
 				 * ended, about as fast as the room answers */
 				const char *w = argv[5];
-				char score[48], key[48];
+				char score[48] = {0}, key[48];
+				if (!so_ygws_ranked_status(NULL, 0, NULL)) {
+					fprintf(stderr, "ERROR: expected a ranked room\n");
+					return 1;
+				}
 				int g, over = 0;
 				for (g = 0; w[g] && !over; g++) {
 					SoYgrGame game;
@@ -148,18 +170,6 @@ int main(int argc, char **argv)
 				so_ygws_ranked_status(score, sizeof(score), &over);
 				printf("[%u] RANKED after leaving: %s (over %d)\n", port, score, over);
 				return 0;
-			}
-			so_sleep_us(1500000);	/* answer the other side's last pings, report sent */
-			{
-				u8 b[64];
-				u32 a;
-				u16 p;
-				int n;
-				while ((n = so_socket_receive(&a, &p, b, sizeof(b), NULL)) > 0)
-					if (b[0] == 'P' && n == 5) {
-						b[0] = 'R';
-						so_socket_send(a, p, b, 5);
-					}
 			}
 			so_yg_stop();
 			so_sleep_us(300000);

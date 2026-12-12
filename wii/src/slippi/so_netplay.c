@@ -637,6 +637,16 @@ static void on_mu_chat(const u8 *data, u32 len, ENetPeer *peer)
 	so_log("np: chat line from player %u (%u characters)", (unsigned)c->player_idx + 1, (unsigned)strlen(m.text));
 }
 
+/* Build capabilities and input hints belong to the connected player.
+ * A payload's port is never sufficient to select a remote queue. */
+static int hint_owner(ENetPeer *peer, u8 port)
+{
+	Connection *c = find_connection(peer);
+	return c && !c->disconnected && port < SO_MAX_PLAYERS &&
+		port != np->local_idx && port == c->player_idx &&
+		remote_from_player(port) < np->remote_count;
+}
+
 static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 {
 	Reader r;
@@ -673,7 +683,7 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 		s32 target = (s32)rd_u32(&r);
 		u32 seq = rd_u32(&r);
 		remote = remote_from_player(port);
-		if (!r.ok || r.left < SO_SUGGEST_PAD || port == np->local_idx || remote >= np->remote_count) {
+		if (!r.ok || r.left != SO_SUGGEST_PAD || !hint_owner(peer, port)) {
 			np->stats.suggestions_ignored++;
 			break;
 		}
@@ -693,7 +703,7 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 		const u8 *b = data + 1;
 		u32 left = len - 1, at;
 		u8 remote;
-		if (left < 8 || b[0] != 'M' || b[1] != 'U' || b[2] != 'B' || b[3] != 1)
+		if (left < 8 || !hint_owner(peer, b[4]) || b[0] != 'M' || b[1] != 'U' || b[2] != 'B' || b[3] != 1)
 			break;
 		remote = remote_from_player(b[4]);
 		at = 6 + 1 + b[6];	/* past the fingerprint */
@@ -704,7 +714,7 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 			break;
 		np->remote_early[remote] = (b[at] & SO_MU_CAPS_EARLY) != 0;
 		if (np->remote_early[remote] && so_suggest_configured())
-			so_log("np: player %u takes Melee Unlocked's early inputs: sent theirs, not 3.7.0's mid inputs", (unsigned)b[4]);
+			so_log("np: player %u advertised MU early inputs", (unsigned)b[4]);
 		break;
 	}
 	case SO_MU_MSG_EARLY: {
@@ -712,7 +722,7 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 		 * frame, the 8 pad bytes; into the same predictions as 3.7.0's */
 		const u8 *b = data + 1;
 		u8 remote;
-		if (len < 1 + 9 + SO_SUGGEST_PAD || b[0] != 'M' || b[1] != 'U' || b[2] != 'E' || b[3] != 1)
+		if (len != 1 + 9 + SO_SUGGEST_PAD || !hint_owner(peer, b[4]) || b[0] != 'M' || b[1] != 'U' || b[2] != 'E' || b[3] != 1)
 			break;
 		remote = remote_from_player(b[4]);
 		if (!so_suggest_configured() || remote >= np->remote_count || remote >= 3 || !np->remote_early[remote])
@@ -1039,7 +1049,10 @@ static void send_suggestion(void)
 		c = find_connection(np->server[i]);
 		if (c && c->disconnected)
 			continue;
-		if (i < 3 && np->remote_early[i]) {
+		/* MU accepts this extension only from peers that advertised it.
+		 * Slippi searches do not send MU_BUILD. Use 3.7.0 suggestions
+		 * there, even if an MU opponent advertised its own support. */
+		if (np->mu_build_sent && i < 3 && np->remote_early[i]) {
 			send_to_peer(np->server[i], early, sizeof(early), 1, ENET_PACKET_FLAG_UNSEQUENCED);
 			np->stats.early_sent++;
 		} else {

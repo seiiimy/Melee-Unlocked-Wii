@@ -525,6 +525,10 @@ static void hash_list(int count)
         }
     }
     for (int k = 0; k < count; k++) {
+        /* Check for a pending audio block during long scans. Never run
+         * the synth inside a partially captured game state. */
+        if (k && !(k & 511))
+            melee_wii_audio_guard();
         s_live[k] = piece_hash(&s_segs[s_marked[k]]);
     }
 }
@@ -806,10 +810,11 @@ static void clear_changed(void)
 
 /* s_changed_page[i]: each piece's page written since the last clear; those
  * pieces listed in s_marked, in order (returns how many) */
-static int mark_written(void)
+static int mark_written(int need_flags)
 {
     int count = 0;
-    memset(s_changed_page, 0, (size_t) s_seg_count);
+    if (need_flags)
+        memset(s_changed_page, 0, (size_t) s_seg_count);
     for (int k = 0; k < s_run_count; k++) {
         const Run* r = &s_runs[k];
         if (r->tracked) {
@@ -819,7 +824,8 @@ static int mark_written(void)
             s_written_pages++;
         }
         for (u32 i = r->first; i < r->first + r->count; i++) {
-            s_changed_page[i] = 1;
+            if (need_flags)
+                s_changed_page[i] = 1;
             s_marked[count++] = (u16) i;
         }
     }
@@ -1190,15 +1196,21 @@ void so_savestate_capture(s32 frame)
      * characters' shadows: drawn again each frame, and nothing reads them
      * but the GPU.) */
     melee_wii_mmu_refresh();
-    cand = mark_written();
+    cand = mark_written(CHECKS);
     t_pages = so_time_us();
     melee_wii_audio_guard();
     hash_list(cand);
     for (int k = 0; k < cand; k++) {
         int i = s_marked[k];
         s_hashed_bytes += s_segs[i].len;
-        s_changed_page[i] = s_live[k] != s_hash[i];
-        n += s_changed_page[i];
+        /* The compacted prefix never overtakes the read cursor. Keep
+         * its hashes paired for both the normal copy and the retry. */
+        if (CHECKS)
+            s_changed_page[i] = s_live[k] != s_hash[i];
+        if (s_live[k] != s_hash[i]) {
+            s_marked[n] = (u16) i;
+            s_live[n++] = s_live[k];
+        }
     }
     if (CHECKS && s_stats.captures % CHECK_EVERY == CHECK_EVERY - 1 && s_stats.checks < 20) {
         check_pieces("unmarked before a capture", 1);
@@ -1225,12 +1237,9 @@ void so_savestate_capture(s32 frame)
     c->serial = ++s_capture_serial;
     c->first = s_rec_head;
     melee_wii_copy_begin();
-    for (int k = 0; k < cand; k++) {
+    for (u32 k = 0; k < n; k++) {
         int i = s_marked[k];
         const Seg* g = &s_segs[i];
-        if (!s_changed_page[i]) {
-            continue;
-        }
         if (keep_records) {
             Rec* r = &s_recs[s_rec_head++ % MAX_RECS];
             r->seg = (u16) i;
@@ -1250,11 +1259,9 @@ void so_savestate_capture(s32 frame)
     s_stats.capture_bytes += bytes;
     if (melee_wii_copy_end() != 0) {
         /* the DMA stuck: the same copies again, by the CPU */
-        for (int k = 0; k < cand; k++) {
+        for (u32 k = 0; k < n; k++) {
             int i = s_marked[k];
-            if (s_changed_page[i]) {
-                melee_wii_copy(copy_of(&s_segs[i], s_cur[i]), (const u8*) s_segs[i].ea, s_segs[i].len);
-            }
+            melee_wii_copy(copy_of(&s_segs[i], s_cur[i]), (const u8*) s_segs[i].ea, s_segs[i].len);
         }
     }
     t_copy = so_time_us();
@@ -1367,7 +1374,7 @@ void so_savestate_load(s32 frame, const u8* preserve)
     melee_wii_mmu_refresh();
     {
         u32 counted = s_written_pages;
-        total = mark_written(); /* (in s_marked) */
+        total = mark_written(1); /* (in s_marked) */
         s_written_pages = counted; /* (the captures' count) */
     }
     /* the records' pieces changed since the target for sure: put back
@@ -1400,12 +1407,19 @@ void so_savestate_load(s32 frame, const u8* preserve)
         }
     }
     hash_list(hashed);
+    /* Only traverse restores in the copy loop. Keep the unconditional
+     * suffix, including segments restored from older history. */
+    int changed = 0;
     for (int k = 0; k < hashed; k++) {
         int i = s_marked[k];
-        if (s_live[k] == s_hash[i]) {
-            s_changed_page[i] = 0;
-        }
+        if (s_live[k] != s_hash[i])
+            s_marked[changed++] = (u16) i;
     }
+    if (changed != hashed)
+        memmove(s_marked + changed, s_marked + hashed, (total - hashed) * sizeof(*s_marked));
+    total -= hashed - changed;
+    u32 reads = s_landed_count;
+    int has_reads = reads && s_landed[(reads - 1) % LANDED_MAX].serial >= s_caps[target].serial;
     t_hash = so_time_us();
     melee_wii_audio_guard();
     for (int again = 0; again < 2; again++) {
@@ -1413,9 +1427,9 @@ void so_savestate_load(s32 frame, const u8* preserve)
         for (int k = 0; k < total; k++) {
             int i = s_marked[k];
             const Seg* g = &s_segs[i];
-            if (s_changed_page[i]) {
+            {
                 u8* image = copy_of(g, s_cur[i]);
-                if (!again && merge_landed(image, g, s_caps[target].serial)) {
+                if (!again && has_reads && merge_landed(image, g, s_caps[target].serial)) {
                     /* The rest of this segment still belongs to the target. */
                     memcpy((u8*) g->ea, image, g->len);
                     s_hash[i] = piece_hash(g);
@@ -1465,7 +1479,8 @@ void so_savestate_load(s32 frame, const u8* preserve)
     s_lsum.copy_us += (u32) (t_copy - t_hash);
     s_lsum.total_us += took;
     s_load_hashed += (u32) hashed;
-    s_load_extra += (u32) (total - hashed);
+    /* After compaction only changed hashes remain in the prefix. */
+    s_load_extra += (u32) (total - changed);
     if (took > s_stats.max_load_us) {
         s_stats.max_load_us = took;
     }

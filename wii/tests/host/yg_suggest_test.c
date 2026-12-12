@@ -1,6 +1,7 @@
 /* so_suggest.c (mid-frame inputs from the other players): the rules Slippi
  * 3.7.0 and Melee Unlocked use. Native: gcc ... so_suggest.c so_platform_host.c */
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 #include "so_suggest.h"
 
@@ -13,10 +14,40 @@ static void pad(u8 *p, u8 b0, u8 b1, s8 x, s8 y)
 	p[0] = b0; p[1] = b1; p[2] = (u8)x; p[3] = (u8)y;
 }
 
+/* Reference the original radial clamp, including signed diagonals. */
+static void check_sticks(void)
+{
+	static const int probe[][2] = {{0,0},{23,0},{0,23},{23,23},{64,0},{-64,0},{0,53},{0,-56},{64,40},{40,60}};
+	for (int axis = 2; axis <= 4; axis += 2)
+	for (int x = -128; x <= 127; x++)
+	for (int y = -128; y <= 127; y++) {
+		u8 a[SO_SUGGEST_PAD] = {0}, b[SO_SUGGEST_PAD] = {0};
+		float len = sqrtf((float)(x*x+y*y));
+		float scale = len > 80 ? 80 / len : 1;
+		float u = x*scale, v = y*scale;
+		int down = axis == 2 ? 56 : 53;
+		b[axis] = (u8)x;
+		b[axis+1] = (u8)y;
+		for (unsigned k = 0; k < sizeof(probe)/sizeof(probe[0]); k++) {
+			int i = probe[k][0], j = probe[k][1];
+			a[axis] = (u8)i;
+			a[axis+1] = (u8)j;
+			int expected = (fabsf(u)>=23 && i<23 && i>-23) || (fabsf(v)>=23 && j<23 && j>-23)
+				|| (u>=64 && i<64) || (u<=-64 && i>-64) || (v>=53 && j<53) || (v<=-down && j>-down);
+			if (so_suggest_meaningful(a,b) != expected) {
+				printf("stick mismatch %d %d %d %u\n",axis,x,y,k);
+				fails++;
+				return;
+			}
+		}
+	}
+}
+
 int main(void)
 {
 	u8 latest[SO_SUGGEST_REPORT], out[SO_SUGGEST_FRAMES][SO_SUGGEST_REPORT], a[SO_SUGGEST_REPORT] = {0}, b[SO_SUGGEST_REPORT] = {0};
 	int k, i;
+	check_sticks();
 	memset(latest, 0, sizeof(latest));
 	latest[8] = 0x5A;	/* RNG bits of the real report */
 

@@ -82,21 +82,28 @@ static int stopped(u32 id)
 static void set_state(u32 id, SoYgwsState st)
 {
 	so_mutex_lock(&s_lock);
-	if (s_session == id)
+	if (!stopped(id))
 		s_state = st;
 	so_mutex_unlock(&s_lock);
 }
 
 static void fail(u32 id, const char *text)
 {
+	int active;
 	so_mutex_lock(&s_lock);
-	if (s_session == id) {
+	/* Slippi may win Both Unranked while YouGame's HTTP request is pending.
+	 * A cancelled or replaced request must not revive the search or upload
+	 * its interrupted response as a service failure. */
+	active = !stopped(id);
+	if (active) {
 		strlcpy(s_error, text, sizeof(s_error));
 		s_state = SO_YGWS_FAILED;
 	}
 	so_mutex_unlock(&s_lock);
-	so_log("yg: %s", text);
-	so_logsend_trigger(text);
+	if (active) {
+		so_log("yg: %s", text);
+		so_logsend_trigger(text);
+	}
 }
 
 static void nap(u32 id, u32 ms)
@@ -709,6 +716,8 @@ static int get_ticket(u32 id)
 		}
 		break;
 	}
+	if (stopped(id))
+		return -1;
 	json_text(s_resp, n, "code", code, sizeof(code));
 	so_log("yg: ticket refused: %d %s", status, code);
 	/* ranked::ticket_error */

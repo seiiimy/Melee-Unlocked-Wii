@@ -22,6 +22,8 @@ void update_wait(int ms);
 int update_net_state(void);
 /* The launcher's thread, before update_check_start: notes the last run's crash report (sent by the check) */
 void update_note_last_crash(void);
+/* The launcher's thread, each frame: notes a sent report in logs/sent.txt */
+void update_commit_sent(void);
 
 /* Downloads the release, checks it, and writes its files over this card's
  * (the player's settings, saves and account are not in it). Returns 0, or

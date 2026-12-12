@@ -1510,6 +1510,7 @@ int launcher_ui(LauncherSettings* s)
                 install_update();
             }
         }
+        update_commit_sent();
         in &= ~bailey_egg_feed(in); /* the code's last B / A is the egg's, not the menu's */
         /* rebuild the visible items from their prerequisites each frame, keeping
          * the cursor on the same item -- items appear and disappear live */

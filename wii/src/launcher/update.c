@@ -50,6 +50,9 @@ static int s_crash_len;
 
 /* Whether the whole log has `what` anywhere (a run's start lines are far before its last 16 KB) */
 static int s_played_online;
+/* sent.txt as it is to be once the report is sent; s_report_sent set by the check's thread */
+static char s_sent_next[512];
+static volatile int s_report_sent;
 
 static void scan_whole(FILE* f)
 {
@@ -113,6 +116,7 @@ void update_note_last_crash(void)
         int n;
         snprintf(path, sizeof(path), "%s/logs/log-%d.txt", LAUNCHER_DIR, k);
         n = read_tail(path, &size);
+        so_log("logs: log-%d.txt: %ld bytes, %s", k, size, n == 0 ? "none" : s_played_online ? "played online" : "no online play");
         /* (and the last run whenever it played online, whatever its end: MtnDewBatman 12-11, a YouGame
          * failure that was neither a crash nor a freeze sent nothing) */
         if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL &&
@@ -125,6 +129,7 @@ void update_note_last_crash(void)
         }
         snprintf(mark, sizeof(mark), "%lx-%08x;", (unsigned long) size, (unsigned) sum);
         if (strstr(sent, mark) != NULL) {
+            so_log("logs: log-%d.txt sent at an earlier start", k);
             continue; /* (sent at an earlier start) */
         }
         s_crash_len = n;
@@ -133,11 +138,10 @@ void update_note_last_crash(void)
             memmove(sent, sent + strlen(sent) / 2, strlen(sent) - strlen(sent) / 2 + 1);
         }
         strcat(sent, mark);
-        snprintf(path, sizeof(path), "%s/logs/sent.txt", LAUNCHER_DIR);
-        if ((f = fopen(path, "wb")) != NULL) {
-            fwrite(sent, 1, strlen(sent), f);
-            fclose(f);
-        }
+        /* noted as sent only once it is (update_commit_sent): 1.2.32 noted it here, and a send that never
+         * happened (MtnDewBatman 12-11: a start left before the network came up) lost that run's log */
+        snprintf(s_sent_next, sizeof(s_sent_next), "%s", sent);
+        so_log("logs: log-%d.txt to send (%d bytes)", k, n);
         return;
     }
 }
@@ -267,10 +271,12 @@ static u32 CheckThread(void* unused)
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
     /* each start's log: shows this Wii reaches the collector, and its network */
     if (s_crash_len > 0) {
-        so_logsend_post_text(strstr(s_crash, "crash:") != NULL         ? "crash report (last run)"
-                             : strstr(s_crash, "no new frame") != NULL ? "freeze report (last run)"
-                                                                       : "online run (last run)",
-                             s_crash, s_crash_len);
+        if (so_logsend_post_text(strstr(s_crash, "crash:") != NULL         ? "crash report (last run)"
+                                 : strstr(s_crash, "no new frame") != NULL ? "freeze report (last run)"
+                                                                           : "online run (last run)",
+                                 s_crash, s_crash_len) == 0) {
+            s_report_sent = 1;
+        }
         s_crash_len = 0;
     }
     so_logsend_trigger("launcher start");
@@ -703,4 +709,22 @@ int update_run_version(const UpdateVersion* v, void (*progress)(const char* what
     so_log("versions: could not start %s: %s", v->version, error);
     free(dol);
     return -1;
+}
+
+/* The launcher's own thread, each frame: once the check sent the report, sent.txt notes it (the card from
+ * this thread only) */
+void update_commit_sent(void)
+{
+    char path[96];
+    FILE* f;
+    if (!s_report_sent || !s_sent_next[0]) {
+        return;
+    }
+    s_report_sent = 0;
+    snprintf(path, sizeof(path), "%s/logs/sent.txt", LAUNCHER_DIR);
+    if ((f = fopen(path, "wb")) != NULL) {
+        fwrite(s_sent_next, 1, strlen(s_sent_next), f);
+        fclose(f);
+    }
+    s_sent_next[0] = '\0';
 }

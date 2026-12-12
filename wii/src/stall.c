@@ -15,6 +15,11 @@
  * on (a stop with them off leaves nothing, as before). */
 
 #include <gccore.h>
+
+/* slippi/so_logsend.c, so_platform_ogc.c: a crash's or a freeze's log sent at once */
+void so_logsend_trigger(const char* why) __attribute__((weak));
+void so_log(const char* fmt, ...) __attribute__((weak));
+
 #include <ogc/lwp_watchdog.h>
 #include <tuxedo/ppc/context.h>
 #include <stdio.h>
@@ -233,6 +238,19 @@ void melee_wii_stall_tick(void* user)
     WL_LOG_W("melee", "stall: %u waits so far, %u retraces; sound bank moves under way %d", (unsigned) s_waits,
              (unsigned) VIGetRetraceCount(), *(volatile int*) 0x804D773Cu /* sfxGroupDataReaddressCounter */);
     wl_platform_log_flush();
+    /* sent now, not at the next start (owner 12-11: "get his logs more reliably"): the freeze's lines into
+     * the online log, and that log to the collector (the network thread still runs) */
+    {
+        static int sent;
+        if (!sent && so_logsend_trigger != NULL && so_log != NULL) {
+            const PPCContext* c = (const PPCContext*) ~(u32) s_main;
+            sent = 1;
+            so_log("freeze: no new frame for %u s; the game's main thread %s (kind %d), at %08x, lr %08x",
+                   (unsigned) ticks_to_secs(now - last), kind == 0 ? "runs" : "waits", kind, (unsigned) c->pc,
+                   (unsigned) c->lr);
+            so_logsend_trigger("freeze (live)");
+        }
+    }
 }
 
 /* ---- a step number on the screen ------------------------------------------
@@ -292,6 +310,7 @@ void melee_wii_screen_mark(unsigned int n)
 
 #include <string.h>
 #include <tuxedo/ppc/exception.h>
+
 
 extern char _SDA_BASE_[];
 extern char _SDA2_BASE_[];
@@ -374,6 +393,18 @@ static void crash_report(void)
     report_calls(c->gpr[1]);
     report_hardware();
     wl_platform_log_flush();
+    /* sent now as well (the crash screen keeps the system running: RESET still works) */
+    if (so_logsend_trigger != NULL && so_log != NULL) {
+        so_log("crash: %s at %08x, lr %08x, data address %08x, DSISR %08x", name, (unsigned) c->pc, (unsigned) c->lr,
+               (unsigned) s_crash_dar, (unsigned) s_crash_dsisr);
+        for (int i = 0; i < 32; i += 8) {
+            so_log("crash: r%-2d %08x %08x %08x %08x %08x %08x %08x %08x", i, (unsigned) c->gpr[i],
+                   (unsigned) c->gpr[i + 1], (unsigned) c->gpr[i + 2], (unsigned) c->gpr[i + 3],
+                   (unsigned) c->gpr[i + 4], (unsigned) c->gpr[i + 5], (unsigned) c->gpr[i + 6],
+                   (unsigned) c->gpr[i + 7]);
+        }
+        so_logsend_trigger("crash (live)");
+    }
     crash_screen(name, c);
 }
 

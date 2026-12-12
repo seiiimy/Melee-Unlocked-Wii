@@ -32,6 +32,7 @@
 #include "so_util.h"
 #include "so_wii.h"
 #include "so_https.h"
+#include "so_logsend.h"
 #include "so_json.h"
 #include "../launcher.h"
 #include <stdlib.h>
@@ -500,7 +501,10 @@ static char s_update[24];
 static u32 UpdateWatchThread(void* unused)
 {
     (void) unused;
-    so_sleep_us(60u * 1000000u);
+    /* each online session's start, sent (owner 12-11: logs more reliably; a run that dies later still shows) */
+    so_sleep_us(20u * 1000000u);
+    so_logsend_trigger("online session start");
+    so_sleep_us(40u * 1000000u);
     for (;;) {
         SoClientState st = so_client_state();
         if (!s_update[0] && st != SO_CLIENT_CONNECTING && st != SO_CLIENT_CONNECTED) {

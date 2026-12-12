@@ -345,7 +345,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     if (st->have_account) {
         snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame and Slippi together: Ranked, Unranked, Direct. Z switches.");
     } else {
-        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame Ranked, Unranked and Direct. Slippi with its user.json.");
+        snprintf(sub[ITEM_ONLINE], sizeof(sub[0]), "YouGame and Slippi. Left / Right for Slippi setup.");
     }
     if (s_yg_signed_in) {
         snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Signed in as %s.", s_yg_name[0] ? s_yg_name : "a YouGame account");
@@ -453,7 +453,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         if (st->have_account) {
             snprintf(line, sizeof(line), "%s (%s)", st->name, st->code);
         } else {
-            snprintf(line, sizeof(line), "none: user.json in /apps/melee/slippi (%s)", melee_wii_drive_name());
+            snprintf(line, sizeof(line), "Setup via Online Play > Left / Right (%s)", melee_wii_drive_name());
         }
         card_status(cx + 14, cy + 36, "Slippi", st->have_account, line);
         if (s_yg_signed_in) {
@@ -861,6 +861,36 @@ static void mod_progress(const char* name, int done, int total)
     draw_progress("Checking your 20XX image", what, done, total);
 }
 
+/* This QR is always the same public URL. Account data stays on the drive. */
+static void slippi_setup(void)
+{
+    static QrCode qr;
+    static const char url[] = "https://slippi.gg/online/enable";
+    int valid = qr_encode(&qr, url) == 0;
+    const int scale = 5, quiet = 4, side = (qr.size + 2 * quiet) * scale;
+    const int x = (gfx_width() - side) / 2;
+    for (;;) {
+        if (input_poll() & (IN_A | IN_B | IN_Y | IN_START))
+            return;
+        gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
+        update_centred(&font_title, 28, WHITE, "Set up Slippi");
+        update_centred(&font_body, 78, GOLD, url);
+        if (valid) {
+            gfx_rect(x, 112, side, side, 0xFFFFFF, 255);
+            for (int r = 0; r < qr.size; r++)
+                for (int c = 0; c < qr.size; c++)
+                    if (qr.m[r][c])
+                        gfx_rect(x + (quiet + c) * scale, 112 + (quiet + r) * scale, scale, scale, 0, 255);
+        }
+        update_centred(&font_body, 310, WHITE, "Sign in on the web and download user.json.");
+        update_centred(&font_small, 346, WHITE, "Turn off the Wii. Save user.json to your SD or USB drive in");
+        update_centred(&font_body_bold, 368, GOLD, "/apps/melee/slippi/");
+        update_centred(&font_small, 400, WHITE, "Keep it private. Restart Melee and press Z in Online Play.");
+        footer("A / B  back");
+        present();
+    }
+}
+
 /* What online play needs before it starts; 0 when it can. YouGame signs
  * in by itself (a code on the TV): no Slippi account. */
 static int online_ready_for(int provider)
@@ -873,11 +903,9 @@ static int online_ready_for(int provider)
                 RED);
         return -1;
     }
-    if (provider == 0 && launcher_slippi_folder() < 0) {
-        snprintf(error, sizeof(error),
-                 "Log in with Slippi Launcher on a PC, then copy its user.json to /apps/melee/slippi "
-                 "on the %s. Keep it private.", melee_wii_drive_name());
-        message("No Slippi account", error, RED);
+    slippi_status(&st);
+    if (provider == 0 && (launcher_slippi_folder() < 0 || !st.have_account)) {
+        slippi_setup();
         return -1;
     }
 #if 0 /* Wi-Fi plays again (2026-11-10) */
@@ -1176,7 +1204,7 @@ static void game_info(void)
         if (st.have_account) {
             snprintf(line, sizeof(line), "%s (%s)", st.name, st.code);
         } else {
-            snprintf(line, sizeof(line), "none: user.json in /apps/melee/slippi (%s)", melee_wii_drive_name());
+            snprintf(line, sizeof(line), "Setup via Online Play > Left / Right (%s)", melee_wii_drive_name());
         }
         text_fit(&font_small, x + 200, 238, st.have_account ? WHITE : RED, line, 390, 0);
         gfx_text(&font_small, x + 60, 262, GREY, "Online code");
@@ -1239,7 +1267,11 @@ static void help_page(void)
         SlippiStatus st;
         int have_20xx = 0, y = 124;
         char how[128];
-        if (in & (IN_A | IN_B | IN_Y | IN_START)) {
+        if (in & IN_A) {
+            slippi_setup();
+            continue;
+        }
+        if (in & (IN_B | IN_Y | IN_START)) {
             return;
         }
         slippi_status(&st);
@@ -1250,7 +1282,7 @@ static void help_page(void)
         gfx_round_rect(x + 40, 112, 560, 324, 14, PANEL, 235);
         help_item(x, &y, "Melee disc image", s_disc_state == 0,
                   "Your NTSC 1.02 dump, as /apps/melee/game.iso.");
-        snprintf(how, sizeof(how), "Copy user.json from Slippi Launcher to /apps/melee/slippi on the %s.",
+        snprintf(how, sizeof(how), "slippi.gg/online/enable  >  /apps/melee/slippi (%s)",
                  melee_wii_drive_name());
         help_item(x, &y, "Slippi account", st.have_account, how);
         snprintf(how, sizeof(how), "From the release zip, in /apps/melee/slippi on the %s.",
@@ -1258,7 +1290,7 @@ static void help_page(void)
         help_item(x, &y, "Slippi's files", st.have_codeset && !st.missing_shipped, how);
         help_item(x, &y, "20XX image", have_20xx,
                   "A 20XX Hack Pack image on the SD card or a USB drive.");
-        footer("B / Y  back");
+        footer("A  Slippi setup      B / Y  back");
         present();
     }
 }
@@ -1537,6 +1569,10 @@ int launcher_ui(LauncherSettings* s)
         }
         item = s_items[focus];
         focus_item = item;
+        if (item == ITEM_ONLINE && (in & (IN_LEFT | IN_RIGHT))) {
+            slippi_setup();
+            continue;
+        }
         if (item == ITEM_MOD && s_mod_count > 1 && (in & (IN_LEFT | IN_RIGHT))) {
             s_mod_pick = (s_mod_pick + ((in & IN_LEFT) ? s_mod_count - 1 : 1)) % s_mod_count;
         }

@@ -8,6 +8,23 @@ static void pad_for(int frame, unsigned char *p) { for (int i = 0; i < SO_PAD_SI
 
 int main(void)
 {
+	/* Long ACK gaps, including a wrap of the local ring. */
+	SoLocalPads local;
+	SoLocalPad pad = {0};
+	unsigned char wire[14 + SO_PADS_MAX_PER_PACKET * SO_PAD_SIZE];
+	so_local_pads_reset(&local);
+	for (int frame = 1; frame <= 1024; ++frame) {
+		pad.frame = frame;
+		pad_for(frame, pad.pad);
+		so_local_pads_push(&local, &pad);
+		so_local_pads_drop_acked(&local, 0);
+		int count = frame < SO_PADS_MAX_PER_PACKET ? frame : SO_PADS_MAX_PER_PACKET;
+		assert(so_local_pads_encode(&local, 0, wire, sizeof(wire)) == 14 + count * SO_PAD_SIZE);
+		assert(so_local_pads_at(&local, count - 1)->frame == frame - count + 1);
+		assert(!memcmp(wire + 14, pad.pad, SO_PAD_SIZE));
+	}
+	so_local_pads_drop_acked(&local, 1023);
+	assert(local.count == 2);
 	SoRemotePads q; unsigned char pkt[20 * SO_PAD_SIZE], got[SO_PAD_SIZE], want[SO_PAD_SIZE], rep[64 * SO_PAD_SIZE];
 	s32 newest; int n, f;
 	so_remote_pads_reset(&q);

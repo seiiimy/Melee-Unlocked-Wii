@@ -420,6 +420,10 @@ static void on_ack(Reader *r, u64 now_us)
 	s64 rtt;
 	if (!r->ok || remote >= np->remote_count)
 		return;
+	/* An ACK from the previous game can arrive after a rematch reset.
+	 * Do not discard input history or RTT timers for unsent frames. */
+	if (!np->game_started || frame > np->last_frame[remote])
+		return;
 	np->stats.acks_received++;
 	if (frame > np->last_acked[remote])
 		np->last_acked[remote] = frame;

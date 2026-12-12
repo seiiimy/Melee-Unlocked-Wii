@@ -46,8 +46,8 @@ typedef struct {
 void so_local_pads_reset(SoLocalPads *q);
 /* Queues the pad for `frame` (frames must increase). */
 void so_local_pads_push(SoLocalPads *q, const SoLocalPad *pad);
-/* Drops pads older than `min_acked_frame`, which is first raised to
- * newest - 128 so a peer that stops acking cannot grow the queue. */
+/* Drop pads older than min_acked_frame and retain at most 128 pads,
+ * including the newest, even when acknowledgements stop. */
 void so_local_pads_drop_acked(SoLocalPads *q, s32 min_acked_frame);
 const SoLocalPad *so_local_pads_newest(const SoLocalPads *q);
 /* The i-th newest pad (0 = newest). */

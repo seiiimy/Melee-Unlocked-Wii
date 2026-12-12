@@ -17,7 +17,7 @@ The zip mirrors the drive (extract it onto its top):
                                         what each file must be (size, CRC-32): the patches
                                         carry no checksums of their own
     apps/melee/codes/                   for the player's own Gecko codes (GALE01.gct)
-    Copy my Slippi account (Melee).bat  copies user.json from Slippi Launcher
+    Copy my Slippi account (Melee).bat  copies a browser or Launcher login
                                         (apps/melee/slippi/copy-account.ps1)
 
 Slippi's files come from Project Slippi's GitHub (pinned in
@@ -53,9 +53,8 @@ Step-by-step guide: https://melee-wii-yougame.pages.dev
 
 You need: a Wii with the Homebrew Channel, your own NTSC 1.02 Melee disc image
 (GALE01 revision 2, a plain .iso/.gcm), an internet connection set up in Wii
-Settings, and a YouGame account (free, https://yougame.co). For Slippi Online
-also a Slippi account (log in once with Slippi Launcher on your PC:
-https://slippi.gg).
+Settings, and an account for the service you choose. YouGame is free at
+https://yougame.co. Slippi needs no desktop launcher (step 6).
 
 1. Extract this zip onto the top of your Wii's SD card, so the card has
    apps/melee/boot.dol (it adds apps/melee and these two files; nothing else
@@ -69,9 +68,12 @@ https://slippi.gg).
    launcher then shows the account it plays as.
 5. Choose "Online Play": YouGame's page (Ranked, Unranked...) opens; Z turns to
    Slippi's. The first start makes Slippi's menus from your disc (a minute).
-6. For Slippi Online too: double-click "Copy my Slippi account (Melee).bat" on
-   the drive you start Melee from (it copies your login from Slippi Launcher),
-   or copy user.json into /apps/melee/slippi on that drive by hand.
+6. Slippi only: open https://slippi.gg/online/enable in a browser, sign in
+   and download user.json. Keep this file private. Save it directly to
+   /apps/melee/slippi/user.json on the SD card or USB drive before starting
+   Melee. On Windows, "Copy my Slippi account (Melee).bat" also lets you
+   select your download or use Slippi Launcher. For a QR code, highlight
+   Online Play in the launcher and tap Left or Right.
 
 Melee is the game as your disc has it (in widescreen on a Wii set to 16:9);
 Slippi's offline codes are in Settings, each off until you turn it on. On the

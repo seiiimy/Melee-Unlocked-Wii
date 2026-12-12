@@ -41,8 +41,9 @@ void so_local_pads_drop_acked(SoLocalPads *q, s32 min_acked_frame)
 	const SoLocalPad *newest = so_local_pads_newest(q);
 	if (!newest)
 		return;
-	if (min_acked_frame < newest->frame - SO_PADS_MAX_PER_PACKET)
-		min_acked_frame = newest->frame - SO_PADS_MAX_PER_PACKET;
+	/* The newest frame is included. A distance of 128 was 129 pads. */
+	if (q->count > SO_PADS_MAX_PER_PACKET)
+		q->count = SO_PADS_MAX_PER_PACKET;
 	while (q->count > 0 && so_local_pads_at(q, q->count - 1)->frame < min_acked_frame)
 		q->count--;
 }

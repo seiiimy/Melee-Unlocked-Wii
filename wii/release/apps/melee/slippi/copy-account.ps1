@@ -13,9 +13,13 @@ function Stop-Copy($Message) {
 
 function Read-Account($Path) {
     try {
+        if ((Get-Item -LiteralPath $Path).Length -ge 4096) { return $null }
         $a = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | ConvertFrom-Json
     } catch { return $null }
-    if (-not $a.uid -or -not $a.playKey -or -not $a.connectCode) { return $null }
+    foreach ($v in @($a.uid, $a.playKey, $a.connectCode)) {
+        if ($v -isnot [string] -or [string]::IsNullOrWhiteSpace($v)) { return $null }
+    }
+    if ($a.connectCode -notmatch '#') { return $null }
     return $a
 }
 
@@ -41,11 +45,20 @@ foreach ($p in $candidates) {
         $accounts += [pscustomobject]@{ Path = $p; Account = $a }
     }
 }
-if ($accounts.Count -eq 0) {
-    Stop-Copy ("No Slippi account was found on this PC.`n" +
-        "  1. Install Slippi Launcher (https://slippi.gg) and log in (or create an account).`n" +
-        "  2. Click Play once, so it sets up Slippi Dolphin.`n" +
-        "  3. Run this again.")
+Write-Host 'No desktop launcher required. Download user.json from https://slippi.gg/online/enable'
+Write-Host 'Keep it private. Never send it to support.'
+if ($accounts.Count -eq 0 -or (Read-Host 'Enter for Slippi Launcher, or D to choose a downloaded file') -eq 'D') {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.OpenFileDialog
+    $dialog.Title = 'Choose your Slippi user.json'
+    $dialog.Filter = 'Slippi account (*.json)|*.json'
+    try {
+        if ($dialog.ShowDialog() -ne 'OK') { Stop-Copy 'Cancelled. Nothing was copied.' }
+        $p = $dialog.FileName
+    } finally { $dialog.Dispose() }
+    $a = Read-Account $p
+    if (-not $a) { Stop-Copy 'Invalid Slippi account. Download user.json again from slippi.gg/online/enable.' }
+    $accounts = @([pscustomobject]@{ Path = $p; Account = $a })
 }
 $pick = $accounts[0]
 if ($accounts.Count -gt 1) {
@@ -53,6 +66,7 @@ if ($accounts.Count -gt 1) {
     for ($i = 0; $i -lt $accounts.Count; $i++) { Write-Host "  $($i + 1). $(Describe $accounts[$i].Account)" }
     $n = Read-Host 'Type the number of the account for the Wii and press Enter'
     if ($n -match '^\d+$' -and [int]$n -ge 1 -and [int]$n -le $accounts.Count) { $pick = $accounts[[int]$n - 1] }
+    else { Stop-Copy 'Invalid choice. Nothing was copied.' }
 }
 
 # 2. The Wii's drive (an SD card or a USB drive): the Wii reads only
@@ -92,6 +106,7 @@ if ($cards.Count -gt 1) {
     for ($i = 0; $i -lt $cards.Count; $i++) { Write-Host "  $($i + 1). $($cards[$i])" }
     $n = Read-Host 'Type the number of the drive you start Melee from on the Wii and press Enter'
     if ($n -match '^\d+$' -and [int]$n -ge 1 -and [int]$n -le $cards.Count) { $card = $cards[[int]$n - 1] }
+    else { Stop-Copy 'Invalid choice. Nothing was copied.' }
 }
 try {
     $format = ([IO.DriveInfo]::new($card)).DriveFormat

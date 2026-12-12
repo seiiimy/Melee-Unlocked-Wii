@@ -78,6 +78,7 @@ typedef struct {
 typedef struct {
     s32 frame;
     u32 first, end;
+    u32 serial; /* (s_capture_serial at it: the disc's landed reads after it) */
 } Capture;
 
 /* This game's captures, summed (their averages logged at its end): the
@@ -124,6 +125,46 @@ static u32 s_free_count;
 static Rec* s_recs; /* the undo records: a ring */
 static u32 s_rec_head, s_rec_tail; /* records ever written, ever dropped */
 static Capture s_caps[CAPTURES];
+/* (1.2.34) The disc's reads that landed in memory during the game (dvd.c): a load puts back no piece
+ * they wrote after its target capture. A read finished after a capture, then a load to it, put the
+ * buffer's old bytes back while the game's request said done (its state is left out of the savestates):
+ * the game used a file of garbage. On a console the SD card's reads still land in a match's first
+ * seconds, as rollbacks start (MtnDewBatman 12-11: silent freezes then, on Wi-Fi; never in Dolphin,
+ * whose reads land at once). Both sides read the same file: the bytes kept are the state's. */
+#define LANDED_MAX 64
+static struct {
+    u32 addr, len, serial;
+} s_landed[LANDED_MAX];
+static volatile u32 s_landed_count;
+static volatile u32 s_capture_serial;
+
+void so_rollback_note_landed(u32 addr, u32 len)
+{
+    u32 level, k;
+    if (!s_ready || len == 0) {
+        return;
+    }
+    addr = (addr & 0x0FFFFFFFu) | 0x80000000u;
+    level = IRQ_Disable();
+    k = s_landed_count++ % LANDED_MAX;
+    s_landed[k].addr = addr;
+    s_landed[k].len = len;
+    s_landed[k].serial = s_capture_serial;
+    IRQ_Restore(level);
+}
+
+/* Did a read land over [ea, ea+len) after the capture `serial`? */
+static int landed_after(u32 ea, u32 len, u32 serial)
+{
+    u32 n = s_landed_count < LANDED_MAX ? s_landed_count : LANDED_MAX;
+    for (u32 k = 0; k < n; k++) {
+        if (s_landed[k].serial >= serial && ea < s_landed[k].addr + s_landed[k].len && s_landed[k].addr < ea + len) {
+            return 1;
+        }
+    }
+    return 0;
+}
+static u32 s_landed_kept;
 static int s_cap_count;
 /* The last loads (for the log when the opponent's checksum differs) */
 #define LOAD_HISTORY 6
@@ -852,6 +893,9 @@ void so_rollback_start_game(void)
     melee_wii_audio_release();
     MARK(21);
     s_rec_head = s_rec_tail = 0;
+    s_landed_count = 0;
+    s_capture_serial = 0;
+    s_landed_kept = 0;
     s_cap_count = 0;
     s_ready = 1;
     s_window = ROLLBACK_MAX_FRAMES;
@@ -888,6 +932,9 @@ void so_rollback_end_game(void)
                (unsigned) s_stats.loads, (unsigned) s_stats.max_load_us, (unsigned) s_stats.max_load_kb,
                (unsigned) s_stats.missing, (unsigned) s_stats.dropped, (unsigned) s_stats.skips,
                (unsigned) s_stats.stalls, (unsigned) s_stats.irq_on);
+        if (s_landed_kept) {
+            so_log("rollback: %u pieces of the disc's reads kept across loads", (unsigned) s_landed_kept);
+        }
         if (s_stats.captures) {
             u32 n = s_stats.captures;
             so_log("rollback: a savestate's average: %u us (%u finding the written pages, %u hashing them, %u "
@@ -1163,6 +1210,7 @@ void so_savestate_capture(s32 frame)
     }
     c = &s_caps[s_cap_count++];
     c->frame = frame;
+    c->serial = ++s_capture_serial;
     c->first = s_rec_head;
     melee_wii_copy_begin();
     for (int k = 0; k < cand; k++) {
@@ -1347,7 +1395,12 @@ void so_savestate_load(s32 frame, const u8* preserve)
         for (int k = 0; k < hashed + extra; k++) {
             int i = k < hashed ? s_marked[k] : s_extra[k - hashed];
             const Seg* g = &s_segs[i];
-            if (s_changed_page[i]) {
+            if (s_changed_page[i] && landed_after(g->ea, g->len, s_caps[target].serial)) {
+                /* a read's bytes, landed after the target: kept, and the copy made of them */
+                melee_wii_copy(copy_of(g, s_cur[i]), (const u8*) g->ea, g->len);
+                s_hash[i] = piece_hash(g);
+                s_landed_kept += again ? 0 : 1;
+            } else if (s_changed_page[i]) {
                 melee_wii_copy((u8*) g->ea, copy_of(g, s_cur[i]), g->len);
                 bytes += again ? 0 : g->len;
             }

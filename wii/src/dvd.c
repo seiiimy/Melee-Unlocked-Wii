@@ -516,6 +516,13 @@ static void* io_thread(void* arg)
         }
         /* (IOS's DMA sets no page's Changed bit: rollback's tracking) */
         melee_wii_mmu_touch((u32) block->addr, block->length);
+        {
+            /* (slippi/so_rollback.c: a load keeps what landed after its target) */
+            void so_rollback_note_landed(u32 addr, u32 len) __attribute__((weak));
+            if (so_rollback_note_landed != NULL) {
+                so_rollback_note_landed((u32) block->addr, block->length);
+            }
+        }
 
         if (r != WL_OK) {
             OSReport("DVD: read of 0x%x bytes at 0x%x failed (%s)\n",

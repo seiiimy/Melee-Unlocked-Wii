@@ -728,6 +728,7 @@ static u32 s_reentries; /* (reentered_b0, below) */
 void melee_wii_pacing_start(void) __attribute__((weak));
 void melee_wii_pacing_finish(u32* out) __attribute__((weak));
 static u32 s_lag_skips, s_lag_run;
+static u32 s_input_waits, s_sync_waits;
 /* (the diagnostics' record of a game, so_gamelog.c) */
 static u8 s_game_delay;
 static SoNpStats s_game_np;
@@ -781,8 +782,15 @@ static void log_game(void)
 			(unsigned)x.game.slow_answers, (unsigned)x.game.max_lock_us, (unsigned)s_lag_skips);
 	}
 	if (melee_wii_pacing_finish) {
-		u32 p[6];
+		u32 p[17] = {0};
 		melee_wii_pacing_finish(p);
+		so_log("VI: %u intervals, %u mHz, %u over 20ms, %u without submit, %u multi, longest empty run %u",
+			(unsigned)p[6], (unsigned)p[7], (unsigned)p[8], (unsigned)p[9], (unsigned)p[10], (unsigned)p[11]);
+		so_log("frame waits: %u remote input, %u clock sync, %u pad queue",
+			(unsigned)s_input_waits, (unsigned)s_sync_waits, (unsigned)s_lag_skips);
+		if (p[6] > 120)
+			so_log("VI after 120: %u mHz, %u without submit, %u under 13ms, %u over 20ms; startup %u empty, %u short",
+				(unsigned)p[12], (unsigned)(p[9]-p[13]), (unsigned)p[15], (unsigned)p[16], (unsigned)p[13], (unsigned)p[14]);
 		so_log("cadence: %u framebuffer submits, %u gaps >20ms, max %u us; %u audio IRQs, %u gaps >7ms, max %u us",
 			(unsigned)p[0], (unsigned)p[1], (unsigned)((u64)p[2] * 4 / 243),
 			(unsigned)p[3], (unsigned)p[4], (unsigned)((u64)p[5] * 4 / 243));
@@ -915,6 +923,7 @@ static void on_online_inputs(const u8 *p)
 		MARK(53);
 		s_reentries = 0;
 		s_lag_skips = s_lag_run = 0;
+		s_input_waits = s_sync_waits = 0;
 		if (melee_wii_pacing_start)
 			melee_wii_pacing_start();
 		s_again_frame = 0;
@@ -1042,6 +1051,8 @@ static void on_online_inputs(const u8 *p)
 		r[0] = RESP_SKIP;
 		x.stats.b0_skips++;
 		x.game.skips++;
+		s_input_waits += why == SO_GAMELOG_WAIT_INPUTS;
+		s_sync_waits += why == SO_GAMELOG_WAIT_SYNC;
 		if (x.game.run++ == 0) {
 			x.game.held++;
 			x.game.wait_since_us = now;

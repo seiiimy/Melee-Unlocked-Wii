@@ -246,6 +246,13 @@ s32 so_thread_start(u32 (*entry)(void*), void* arg, void* stack_top, u32 stack_s
 
 void so_capture_main_thread(void) {}
 
+/* Keep diagnostic TLS work below the game and the network worker.
+ * Same priority as the launcher's update checker. */
+void so_background_report_priority(void)
+{
+    LWP_SetThreadPriority(LWP_GetSelf(), 32);
+}
+
 int so_set_main_thread_priority(int priority)
 {
     (void) priority;

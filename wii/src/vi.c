@@ -12,6 +12,8 @@
 
 static BOOL s_initialized;
 static volatile u32 s_retrace_count;
+static volatile MatchCadence s_submit;
+static volatile MatchRetraces s_vi;
 static VIRetraceCallback s_pre_retrace;
 
 /* wii/src/gecko.c: the player's cheats, each frame (when there) */
@@ -78,6 +80,11 @@ static void pre_retrace(u32 count)
 {
     (void) count;
     s_retrace_count++;
+    if (melee_pacing_active) {
+        u32 now;
+        __asm__ volatile("mftb %0" : "=r"(now));
+        retrace_record(&s_vi, now, s_submit.count);
+    }
     if (melee_wii_gecko_frame != NULL) {
         melee_wii_gecko_frame();
     }
@@ -160,12 +167,17 @@ void VIFlush(void)
 
 volatile int melee_pacing_active;
 volatile MatchCadence melee_audio_cadence;
-static volatile MatchCadence s_submit;
+
+int melee_wii_match_active(void)
+{
+    return melee_pacing_active;
+}
 
 void melee_wii_pacing_start(void)
 {
     melee_pacing_active = 0;
     s_submit = (MatchCadence){0};
+    s_vi = (MatchRetraces){0};
     melee_audio_cadence = (MatchCadence){0};
     melee_pacing_active = 1;
 }
@@ -179,6 +191,19 @@ void melee_wii_pacing_finish(u32* out)
     out[3] = melee_audio_cadence.count;
     out[4] = melee_audio_cadence.late;
     out[5] = melee_audio_cadence.worst;
+    out[6] = s_vi.samples ? s_vi.samples - 1 : 0;
+    out[7] = s_vi.ticks ? (u32)(((u64)out[6] * 60750000000ULL + s_vi.ticks / 2) / s_vi.ticks) : 0;
+    out[8] = s_vi.late;
+    out[9] = s_vi.empty;
+    out[10] = s_vi.multiple;
+    out[11] = s_vi.longest;
+    u64 steady_ticks = s_vi.ticks - s_vi.startup_ticks;
+    out[12] = out[6] > 120 && steady_ticks ?
+        (u32)(((u64)(out[6] - 120) * 60750000000ULL + steady_ticks / 2) / steady_ticks) : 0;
+    out[13] = s_vi.startup_empty;
+    out[14] = s_vi.startup_short;
+    out[15] = s_vi.short_intervals - s_vi.startup_short;
+    out[16] = s_vi.steady_late;
 }
 
 void VISetNextFrameBuffer(void* fb)

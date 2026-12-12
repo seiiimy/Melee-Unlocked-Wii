@@ -19,6 +19,32 @@ static char s_why[64];
 static char s_tail[TAIL_SIZE];
 static char s_head[512];
 
+/* The launcher's background check can finish after a match starts.
+ * Share its failure with the end-of-game report rather than starting
+ * a second TLS connection during play. Actual game errors stay urgent. */
+int melee_wii_match_active(void) __attribute__((weak));
+void so_background_report_priority(void) __attribute__((weak));
+static volatile int s_update_pending;
+#define UPDATE_FAILURE "launcher start: update check failed"
+#define GAME_AND_UPDATE "online game over, launcher update check failed"
+
+static int defer_background_report(const char* why)
+{
+	if (!why || !melee_wii_match_active || !melee_wii_match_active())
+		return 0;
+	if (!strcmp(why, UPDATE_FAILURE) || !strcmp(why, GAME_AND_UPDATE)) {
+		s_update_pending = 1;
+		return 1;
+	}
+	/* A quick rematch may have started during the worker's sleep.
+	 * Let its final report cover the session instead. */
+	if (!strcmp(why, "online game over")) {
+		s_last_ms = 0;
+		return 1;
+	}
+	return !strcmp(why, "launcher start") || !strcmp(why, "online session start");
+}
+
 static void url_escape(const char *in, char *out, int size)
 {
 	static const char hex[] = "0123456789ABCDEF";
@@ -79,7 +105,13 @@ static u32 SendThread(void *unused)
 	u32 addr;
 	int len, head, how;
 	(void)unused;
+	if (so_background_report_priority)
+		so_background_report_priority();
 	so_sleep_us(3000000);	/* the lines that follow the error, too */
+	if (defer_background_report(s_why)) {
+		s_busy = 0;
+		return 0;
+	}
 	len = so_log_tail(s_tail, sizeof(s_tail));
 	url_escape(s_why, why, sizeof(why));
 	head = so_snprintf(s_head, sizeof(s_head),
@@ -97,7 +129,12 @@ static u32 SendThread(void *unused)
 	for (int attempt = 0; attempt < 3 && how == 0; attempt++) {
 		if (attempt)
 			so_sleep_us(2000000);
-		how = post(addr, 1, head, len) == 0 ? 1 : post(addr, 0, head, len) == 0 ? 2 : 0;
+		if (defer_background_report(s_why))
+			break;
+		if (post(addr, 1, head, len) == 0)
+			how = 1;
+		else if (!defer_background_report(s_why) && post(addr, 0, head, len) == 0)
+			how = 2;
 	}
 	so_log("logsend: %u bytes of log %s", (unsigned)len, how == 1 ? "sent (TLS)" : how == 2 ? "sent (plain)" : "NOT sent");
 	s_busy = 0;
@@ -136,18 +173,27 @@ void so_logsend_trigger(const char *why)
 {
 	u32 now = so_time_ms();
 	int routine = why != NULL && strncmp(why, "online game over", 16) == 0;
+	if (defer_background_report(why))
+		return;
 	if (so_local_ip() == 0)
 		return;
 	if (s_busy && now - s_busy_since < STUCK_MS)
 		return;
 	/* errors always go; a game's routine log at most every two minutes */
-	if (routine && s_last_ms && now - s_last_ms < EVERY_MS)
+	if (routine && !s_update_pending && s_last_ms && now - s_last_ms < EVERY_MS)
 		return;
 	s_busy = 1;
 	s_busy_since = now;
 	if (routine)
 		s_last_ms = now ? now : 1;
+	if (routine && s_update_pending) {
+		why = GAME_AND_UPDATE;
+		s_update_pending = 0;
+	}
 	strlcpy(s_why, why ? why : "", sizeof(s_why));
-	if (so_thread_start(SendThread, NULL, NULL, 64 * 1024, 0) < 0)
+	if (so_thread_start(SendThread, NULL, NULL, 64 * 1024, 0) < 0) {
+		if (!strcmp(s_why, GAME_AND_UPDATE))
+			s_update_pending = 1;
 		s_busy = 0;
+	}
 }

@@ -63,6 +63,11 @@ static void fail(const char *text)
 void so_yg_code_ascii(const u8 *code, int len, char *out, int size)
 {
 	int i, n = 0;
+	if (!out || size <= 0)
+		return;
+	out[0] = '\0';
+	if (!code || len <= 0 || len > SO_CONNECT_CODE_MAX || (len & 1))
+		return;
 	for (i = 0; i + 1 < len && code[i]; i += 2) {
 		u16 c = (u16)((code[i] << 8) | code[i + 1]);
 		char a;
@@ -359,6 +364,19 @@ static void poll_session(void)
 	}
 }
 
+/* Approval can finish while the player changes queues or enters a different
+ * friend's code. The retained session already has its ticket parameters. */
+static int same_search(const SoSearch *a, const SoSearch *b)
+{
+	if (a->mode != b->mode)
+		return 0;
+	if (a->mode != SO_MODE_DIRECT)
+		return 1;
+	return a->connect_code_len == b->connect_code_len &&
+	       a->connect_code_len <= sizeof(a->connect_code) &&
+	       !memcmp(a->connect_code, b->connect_code, a->connect_code_len);
+}
+
 int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServers *servers, u16 port)
 {
 	u32 local;
@@ -370,6 +388,15 @@ int so_yg_start(const SoConfig *config, const SoSearch *search, const SoMmServer
 		if (!ygp)
 			return -1;
 		memset(ygp, 0, sizeof(Yg));
+	}
+	if (yg.phase == PH_SESSION && (yg.port != port || !same_search(&yg.search, search))) {
+		/* so_yg_stop normally preserves pending approval. A changed search
+		 * must never inherit the old opponent, queue or bound UDP port. */
+		so_ygws_relay_off();
+		so_ygws_cancel();
+		yg.phase = PH_STUN;
+		yg.state = SO_MM_IDLE;
+		yg.kept = 0;
 	}
 	/* a sign-in waiting for approval carries on: the player searched again */
 	if (yg.phase == PH_SESSION && (so_ygws_state() == SO_YGWS_SIGNIN ||

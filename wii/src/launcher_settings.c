@@ -17,7 +17,7 @@ static const struct {
     K(mode),     K(skip),     K(controller_fix), K(pal),    K(mods),
     K(stages),   K(gameplay), K(screen),         K(safety), K(cheats),
     K(replays),  K(console),  K(xx_menu),       K(diagnostics),
-    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), K(net_overlay), K(auto_update), K(dev_tag), K(css_code),
+    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), { "net_overlay2", offsetof(LauncherSettings, net_overlay) }, K(auto_update), K(dev_tag), K(css_code),
 #undef K
 };
 

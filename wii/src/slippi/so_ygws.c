@@ -303,11 +303,10 @@ static volatile int s_save_pending;
  * did, 1.2.9). The launcher's thread writes it (so_ygws_flush_session). */
 static void save_session(void)
 {
-	if (s_p.signin_only) {
-		s_save_pending = 1;
-		return;
-	}
-	write_session();
+	/* never from this thread: the launcher's thread writes it at the sign-in's end, the online
+	 * client's thread in a game (so_client.c, beside its own card writes; MtnDewBatman 12-11:
+	 * YouGame's searches crashed, Slippi's never; each refreshed and saved the token here) */
+	s_save_pending = 1;
 }
 
 int so_ygws_flush_session(void)

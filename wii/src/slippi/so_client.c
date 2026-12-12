@@ -9,6 +9,7 @@
 #define SO_FILE_ID "client"
 #include "so_suggest.h"
 #include "so_client.h"
+#include "so_ygws.h"
 #include "so_alloc.h"
 #include "so_diag.h"
 #include "so_exi.h"
@@ -523,6 +524,8 @@ static void update_status(void)
 		so_set_status("SO %s", so_client_state_name(c.state));
 }
 
+static int in_match(void);
+
 static u32 NetworkThread(void *unused)
 {
 	(void)unused;
@@ -572,6 +575,8 @@ static u32 NetworkThread(void *unused)
 		forward_logs();
 		so_exi_save_history();	/* after a search added a code (an SD write; not in a game) */
 		save_delay();
+		if (!in_match())
+			so_ygws_flush_session();	/* YouGame's refreshed sign-in (an SD write; not in a match) */
 	}
 	return 0;
 }

@@ -8,6 +8,7 @@
 
 #include <gccore.h>
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
 
 #define HEIGHT 480
@@ -272,8 +273,38 @@ static inline void yuv(u32 c, int* y, int* u, int* v)
     *v = (28784 * r - 24103 * g - 4681 * b + 32768) / 65536 + 128;
 }
 
+/* Tests only: with sd:/apps/melee/test_canvas.txt, the 400th frame's canvas is
+ * written to sd:/apps/melee/canvas.ppm (a picture of the launcher without a TV) */
+static void test_canvas(void)
+{
+    static int frames, checked, on;
+    if (!checked) {
+        FILE* t = fopen("sd:/apps/melee/test_canvas.txt", "rb");
+        checked = 1;
+        on = t != NULL;
+        if (t != NULL) {
+            fclose(t);
+        }
+    }
+    if (!on || ++frames != 400) {
+        return;
+    }
+    FILE* f = fopen("sd:/apps/melee/canvas.ppm", "wb");
+    if (f == NULL) {
+        return;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", s_width, HEIGHT);
+    for (int i = 0; i < s_width * HEIGHT; i++) {
+        unsigned char px[3] = { (unsigned char) (s_canvas[i] >> 16), (unsigned char) (s_canvas[i] >> 8),
+                                (unsigned char) s_canvas[i] };
+        fwrite(px, 1, 3, f);
+    }
+    fclose(f);
+}
+
 void gfx_present(void)
 {
+    test_canvas();
     u32* xfb;
     int lines = s_mode->xfbHeight < HEIGHT ? s_mode->xfbHeight : HEIGHT;
     s_which ^= 1;

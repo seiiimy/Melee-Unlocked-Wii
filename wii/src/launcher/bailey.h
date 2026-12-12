@@ -15,5 +15,8 @@ unsigned int bailey_egg_feed(unsigned int in);
 void bailey_egg_draw(void);
 /* 64x64 0xAARRGGBB: Bailey's face, or Walter's */
 const unsigned int* bailey_face_art(int walter);
+/* her head, BAILEY_INTRO_SIZE a side (the launcher's rail) */
+#define BAILEY_INTRO_SIZE 48
+const unsigned int* bailey_intro_art(void);
 
 #endif

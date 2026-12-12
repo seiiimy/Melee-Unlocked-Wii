@@ -716,10 +716,12 @@ static void yougame_account(void)
     if (s_yg_signed_in) {
         snprintf(line, sizeof(line), "Signed in as %s.", s_yg_name[0] ? s_yg_name : "a YouGame account");
         update_screen("YouGame account", GREEN, line,
-                      "A  another account   X  sign out of YouGame   Y  remove Slippi account   B  back", 0, 0);
+                      "A / B  back   X  sign out of YouGame   Y  remove Slippi account   Z / -  another account", 0, 0);
         for (;;) {
             unsigned int in = input_poll();
-            if (in & (IN_B | IN_HOME)) {
+            /* (MtnDewBatman 12-11, "keeps having to sign in": A here was "another account" and threw the
+             * sign-in away; A only goes back now) */
+            if (in & (IN_A | IN_B | IN_START | IN_HOME)) {
                 return;
             }
             if (in & IN_X) { /* (Seimy 12-11: a way to clear the sign-ins) */
@@ -736,7 +738,7 @@ static void yougame_account(void)
                                "Press A to continue");
                 return;
             }
-            if (in & (IN_A | IN_START)) {
+            if (in & IN_Z) {
                 yg_forget();
                 s_yg_signed_in = 0;
                 s_yg_name[0] = '\0';

@@ -48,29 +48,71 @@ static volatile int s_net;
 static char s_crash[16 * 1024];
 static int s_crash_len;
 
-void update_note_last_crash(void)
+/* A log's last 16 KB into s_crash; its size in *size */
+static int read_tail(const char* path, long* size)
 {
-    char path[96];
-    FILE* f;
-    long size;
-    snprintf(path, sizeof(path), "%s/logs/log-1.txt", LAUNCHER_DIR);
-    s_crash_len = 0;
-    if ((f = fopen(path, "rb")) == NULL) {
-        return;
+    FILE* f = fopen(path, "rb");
+    int n = 0;
+    *size = 0;
+    if (f == NULL) {
+        return 0;
     }
-    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0) {
-        long from = size > (long) sizeof(s_crash) - 1 ? size - (long) sizeof(s_crash) + 1 : 0;
+    if (fseek(f, 0, SEEK_END) == 0 && (*size = ftell(f)) > 0) {
+        long from = *size > (long) sizeof(s_crash) - 1 ? *size - (long) sizeof(s_crash) + 1 : 0;
         if (fseek(f, from, SEEK_SET) == 0) {
-            s_crash_len = (int) fread(s_crash, 1, sizeof(s_crash) - 1, f);
+            n = (int) fread(s_crash, 1, sizeof(s_crash) - 1, f);
         }
     }
     fclose(f);
-    if (s_crash_len < 0) {
-        s_crash_len = 0;
+    if (n < 0) {
+        n = 0;
     }
-    s_crash[s_crash_len] = '\0';
-    if (strstr(s_crash, "crash:") == NULL) {
-        s_crash_len = 0;
+    s_crash[n] = '\0';
+    return n;
+}
+
+/* The newest of the last three runs' logs that ended in a crash ("crash:") or a freeze (the watch's
+ * "no new frame": MtnDewBatman 12-11, a match that froze with its sound buzzing left no crash line),
+ * each sent once (logs/sent.txt keeps which: a log's size and a sum of its end) */
+void update_note_last_crash(void)
+{
+    char path[96], sent[512] = "", mark[32];
+    FILE* f;
+    s_crash_len = 0;
+    snprintf(path, sizeof(path), "%s/logs/sent.txt", LAUNCHER_DIR);
+    if ((f = fopen(path, "rb")) != NULL) {
+        int n = (int) fread(sent, 1, sizeof(sent) - 1, f);
+        sent[n > 0 ? n : 0] = '\0';
+        fclose(f);
+    }
+    for (int k = 1; k <= 3; k++) {
+        long size;
+        u32 sum = 0;
+        int n;
+        snprintf(path, sizeof(path), "%s/logs/log-%d.txt", LAUNCHER_DIR, k);
+        n = read_tail(path, &size);
+        if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL)) {
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            sum = sum * 31 + (u8) s_crash[i];
+        }
+        snprintf(mark, sizeof(mark), "%lx-%08x;", (unsigned long) size, (unsigned) sum);
+        if (strstr(sent, mark) != NULL) {
+            continue; /* (sent at an earlier start) */
+        }
+        s_crash_len = n;
+        /* noted as sent (the newest few kept) */
+        if (strlen(sent) + strlen(mark) >= sizeof(sent) - 1) {
+            memmove(sent, sent + strlen(sent) / 2, strlen(sent) - strlen(sent) / 2 + 1);
+        }
+        strcat(sent, mark);
+        snprintf(path, sizeof(path), "%s/logs/sent.txt", LAUNCHER_DIR);
+        if ((f = fopen(path, "wb")) != NULL) {
+            fwrite(sent, 1, strlen(sent), f);
+            fclose(f);
+        }
+        return;
     }
 }
 
@@ -199,7 +241,8 @@ static u32 CheckThread(void* unused)
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
     /* each start's log: shows this Wii reaches the collector, and its network */
     if (s_crash_len > 0) {
-        so_logsend_post_text("crash report (last run)", s_crash, s_crash_len);
+        so_logsend_post_text(strstr(s_crash, "crash:") != NULL ? "crash report (last run)" : "freeze report (last run)",
+                             s_crash, s_crash_len);
         s_crash_len = 0;
     }
     so_logsend_trigger("launcher start");

@@ -205,7 +205,7 @@ static int dechunk(char *body, int len)
 /* One request on a fresh connection (Connection: close). The answer's body,
  * NUL-terminated, is left in s_resp. Returns its length, or < 0 when no
  * answer came (status 0). */
-static int http(u32 id, const char *method, const char *url, const char *type, const char *body, const char *bearer,
+static int http_once(u32 id, const char *method, const char *url, const char *type, const char *body, const char *bearer,
 	int *status)
 {
 	static char req[4096];
@@ -275,6 +275,21 @@ static int http(u32 id, const char *method, const char *url, const char *type, c
 		}
 		memmove(s_resp, split + 4, (size_t)n);
 		s_resp[n] = '\0';
+	}
+	return n;
+}
+
+/* http_once, again up to twice a second apart when no answer came at all (status 0): MtnDewBatman 12-11,
+ * on Wi-Fi a connection to yougame.co opened and its answer never came, and the search said "Could not reach
+ * YouGame" at once */
+static int http(u32 id, const char *method, const char *url, const char *type, const char *body, const char *bearer,
+	int *status)
+{
+	int n = http_once(id, method, url, type, body, bearer, status);
+	for (int again = 0; again < 2 && *status == 0 && !stopped(id); again++) {
+		so_log("yg: no answer; trying again");
+		so_sleep_us(1000000);
+		n = http_once(id, method, url, type, body, bearer, status);
 	}
 	return n;
 }

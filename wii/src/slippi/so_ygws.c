@@ -37,7 +37,7 @@ static char *s_resp;
 static volatile u32 s_session, s_cancelled;
 static SoYgwsParams s_p;
 static volatile SoYgwsState s_state = SO_YGWS_IDLE;
-static char s_error[128], s_signin[160];
+static char s_error[128], s_signin[160], s_signin_link[128];
 static SoYgwsPeer s_peer;
 static int s_peer_ready;
 static char s_report[128];
@@ -65,7 +65,7 @@ static volatile int s_relay_want, s_relay_state, s_peer_relay_ok;
 static volatile int s_my_port;	/* 1-based, for the relay */
 
 /* the thread's own */
-static char s_client_id[96], s_refresh[768], s_access[2048], s_name[48], s_build[96];
+static char s_client_id[96], s_refresh[768], s_access[2048], s_name[48], s_code[24], s_build[96];
 /* the site stood Melee Unlocked's live build in for this copy: its version (copy_version) */
 static char s_copy_version[32];
 static int s_stand_in;
@@ -295,7 +295,7 @@ static void url(char *out, int size, const char *path)
 
 static void save_session(void)
 {
-	static char text[1024];
+	static char text[1536];
 	SoJsonWriter w;
 	int n;
 	so_jw_init(&w, text, sizeof(text));
@@ -307,6 +307,9 @@ static void save_session(void)
 	/* the account's name, for the launcher's "YouGame account" line */
 	so_jw_key(&w, "name");
 	so_jw_string(&w, s_name);
+	/* the account's code (SEIM#706), for the developers' DEV tag offline */
+	so_jw_key(&w, "code");
+	so_jw_string(&w, s_code);
 	so_jw_object_end(&w);
 	n = so_jw_finish(&w);
 	if (n < 0 || so_write_file(SO_YG_SESSION_PATH, text, (u32)n) < 0)
@@ -316,7 +319,7 @@ static void save_session(void)
 
 static void load_session(void)
 {
-	static char text[1024];
+	static char text[1536];
 	char site[64];
 	SoJson doc;
 	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1);
@@ -329,6 +332,7 @@ static void load_session(void)
 		if (strcmp(site, s_p.site) == 0) {
 			so_json_get_string(&doc, "refresh", s_refresh, sizeof(s_refresh), "");
 			so_json_get_string(&doc, "name", s_name, sizeof(s_name), "");
+			so_json_get_string(&doc, "code", s_code, sizeof(s_code), "");
 		}
 	}
 	memset(text, 0, sizeof(text));
@@ -398,6 +402,7 @@ static int device_signin(u32 id)
 		return -1;
 	}
 	so_mutex_lock(&s_lock);
+	strlcpy(s_signin_link, dc.verify_complete, sizeof(s_signin_link));
 	so_snprintf(s_signin, sizeof(s_signin), "YouGame: go to %s and enter %s", dc.verify[0] ? dc.verify : s_p.site,
 		dc.user);
 	so_mutex_unlock(&s_lock);
@@ -478,6 +483,7 @@ static void who(u32 id)
 	n = http(id, "GET", u, NULL, NULL, s_access, &status);
 	if (status == 200) {
 		json_text(s_resp, n, "name", s_name, sizeof(s_name));
+		json_text(s_resp, n, "code", s_code, sizeof(s_code));
 		if (s_name[0] && s_refresh[0])
 			save_session();	/* the name beside the sign-in */
 	}
@@ -1186,6 +1192,7 @@ int so_ygws_start(const SoYgwsParams *params)
 	so_ygr_init(&s_set);
 	s_error[0] = '\0';
 	s_signin[0] = '\0';
+	s_signin_link[0] = '\0';
 	s_peer_ready = 0;
 	s_report_pending = 0;
 	s_state = SO_YGWS_CONNECTING;
@@ -1234,6 +1241,13 @@ void so_ygws_signin_text(char *out, int size)
 {
 	so_mutex_lock(&s_lock);
 	strlcpy(out, s_signin, size);
+	so_mutex_unlock(&s_lock);
+}
+
+void so_ygws_signin_link(char *out, int size)
+{
+	so_mutex_lock(&s_lock);
+	strlcpy(out, s_signin_link, size);
 	so_mutex_unlock(&s_lock);
 }
 
@@ -1332,7 +1346,7 @@ int so_ygws_ranked_status(char *score, int size, int *over)
 
 int so_ygws_saved_account(char *name, int size)
 {
-	static char text[1024];
+	static char text[1536];
 	char refresh[16];
 	SoJson doc;
 	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1), ok = 0;
@@ -1351,12 +1365,28 @@ int so_ygws_saved_account(char *name, int size)
 	return ok;
 }
 
+int so_ygws_saved_code(char *code, int size)
+{
+	static char text[1536];
+	SoJson doc;
+	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1);
+	if (size > 0)
+		code[0] = '\0';
+	if (n <= 0)
+		return 0;
+	text[n] = '\0';
+	if (so_json_parse(&doc, text, (u32)n) == 0 && so_json_type(&doc) == SO_JSON_OBJECT)
+		so_json_get_string(&doc, "code", code, size, "");
+	memset(text, 0, sizeof(text));
+	return size > 0 && code[0] != '\0';
+}
+
 void so_ygws_forget_account(void)
 {
 	static const char none[] = "{}";
 	if (so_write_file(SO_YG_SESSION_PATH, none, sizeof(none) - 1) < 0)
 		so_log("yg: could not forget the sign-in");
-	s_refresh[0] = s_access[0] = s_name[0] = '\0';
+	s_refresh[0] = s_access[0] = s_name[0] = s_code[0] = '\0';
 }
 
 void so_ygws_relay_agree(void)

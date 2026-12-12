@@ -18,6 +18,8 @@
 #include "yougame.h"
 #include "gfx.h"
 #include "bailey.h"
+#include "qr.h"
+#include "../slippi/so_ygws.h"
 #include "input.h"
 #include "md5.h"
 #include "mods.h"
@@ -295,7 +297,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     if (s_yg_signed_in) {
         snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Signed in as %s", s_yg_name[0] ? s_yg_name : "a YouGame account");
     } else {
-        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Sign in with a code on your phone or PC");
+        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Sign in, or make a free account, with your phone");
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays and other options");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files");
@@ -347,7 +349,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     }
     status_line(396, "Slippi account", st->have_account, line);
     status_line(412, "YouGame account", s_yg_signed_in,
-                s_yg_signed_in ? (s_yg_name[0] ? s_yg_name : "signed in") : "not signed in: choose YouGame account");
+                s_yg_signed_in ? (s_yg_name[0] ? s_yg_name : "signed in") : "not signed in: choose YouGame account (free)");
     status_line(428, "Connection", s_link > 0 ? 1 : -1, s_link >= 0 ? so_link_name(s_link) : "...");
     footer("A  choose      + / X  settings      - / Z  game info      Y  help");
 }
@@ -663,12 +665,39 @@ static void yougame_account(void)
                 static const char lead[] = "YouGame: go to ";
                 int skip = strncmp(text, lead, sizeof(lead) - 1) == 0 ? (int) sizeof(lead) - 1 : 0;
                 int n = (int) (code - text) - skip;
-                snprintf(where, sizeof(where), "On your phone or PC go to %.*s", n > 0 ? n : 0, text + skip);
+                char link[128];
+                static QrCode qr;
+                so_ygws_signin_link(link, sizeof(link));
                 gfx_gradient_v(0, 0, gfx_width(), gfx_height(), BG_TOP, BG_BOTTOM);
-                update_centred(&font_body, 150, WHITE, where);
-                update_centred(&font_body, 182, GREY, "and enter this code:");
-                update_centred(&font_title, 226, GOLD, code + 11);
-                update_centred(&font_small, 320, GREY, "Waiting for you to approve it      B  cancel");
+                if (link[0] != '\0' && qr_encode(&qr, link) == 0) {
+                    /* (owner 12-11: easy for a player with no YouGame account yet) a QR code of the link with the
+                     * code in it: the phone's camera opens it, sign-up included, and the player only approves */
+                    const int scale = 5, quiet = 3, side = (qr.size + 2 * quiet) * scale;
+                    const int qx = gfx_width() / 2 - side / 2, qy = 96;
+                    snprintf(where, sizeof(where), "Scan with your phone, or go to %.*s", n > 0 ? n : 0, text + skip);
+                    update_centred(&font_body, 40, WHITE, where);
+                    update_centred(&font_body, 66, GREY, "and enter this code:");
+                    gfx_rect(qx, qy, side, side, 0xFFFFFF, 255);
+                    for (int r = 0; r < qr.size; r++) {
+                        for (int c = 0; c < qr.size; c++) {
+                            if (qr.m[r][c]) {
+                                gfx_rect(qx + (quiet + c) * scale, qy + (quiet + r) * scale, scale, scale, 0x000000, 255);
+                            }
+                        }
+                    }
+                    update_centred(&font_title, qy + side + 14, GOLD, code + 11);
+                    update_centred(&font_small, qy + side + 62, WHITE,
+                                   "No YouGame account? The same page makes one free, then approve the code.");
+                    update_centred(&font_small, qy + side + 84, GREY, "Waiting for you to approve it      B  cancel");
+                } else {
+                    snprintf(where, sizeof(where), "On your phone or PC go to %.*s", n > 0 ? n : 0, text + skip);
+                    update_centred(&font_body, 150, WHITE, where);
+                    update_centred(&font_body, 182, GREY, "and enter this code:");
+                    update_centred(&font_title, 226, GOLD, code + 11);
+                    update_centred(&font_small, 290, WHITE,
+                                   "No YouGame account? The same page makes one free, then approve the code.");
+                    update_centred(&font_small, 320, GREY, "Waiting for you to approve it      B  cancel");
+                }
                 gfx_present();
             } else {
                 /* the log's last lines under it, redrawn when they change: what it is waiting for */
@@ -806,6 +835,8 @@ static void settings(LauncherSettings* s)
           "Auto picks it from the ping: fewer frames on a good connection, more on a worse one." },
         { NULL, "Early inputs", ON_OFF, 2, &s->early_inputs,
           "Use opponents' mid-frame inputs (Slippi 3.7, Melee Unlocked): fewer rollbacks." },
+        { NULL, "Network overlay", ON_OFF, 2, &s->net_overlay,
+          "Ping, delay frames, rollbacks and a ping graph in a corner of online games." },
         /* (no row for config.ini's delay_adjust=1, the delay following the ping during a
          * game too: slippi/so_exi.c has it, off and untested; a line in config.ini turns it on) */
         { "Melee (offline)", "Controller fix", FIX, 3, &s->controller_fix,

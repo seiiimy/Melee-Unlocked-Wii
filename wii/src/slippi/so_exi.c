@@ -131,6 +131,17 @@ int so_exi_online_mode(void)
 	return so_client_online_game();
 }
 
+/* The developers' DEV tag per port in this online match, by the connect code
+ * matchmaking named (so_mu_badge); kept as the match is answered below */
+static volatile u8 s_badge[4];
+
+int so_exi_player_badge(int slot)
+{
+	if (slot < 0 || slot > 3 || !so_client_online_game())
+		return -1;
+	return s_badge[slot];
+}
+
 int so_exi_is_online_command(u8 cmd)
 {
 	return (cmd >= CMD_ONLINE_INPUTS && cmd <= CMD_REPORT_MATCH_STATUS_UPDATE) ||
@@ -255,6 +266,8 @@ static struct {
 
 /* wii/src/overlay.c (the Wii build with the game's own code) */
 void melee_wii_ping_text(int ms) __attribute__((weak));
+/* wii/src/hud.c: the network panel's numbers, each frame of an online game */
+void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 rollbacks, u32 waited) __attribute__((weak));
 /* wii/src/mod_fighters.c (20XX's costumes are this console's player's only):
  * that player's character and costume in the match made, or -1 while none is */
 void melee_wii_costumes_match(int character, int costume) __attribute__((weak));
@@ -770,6 +783,12 @@ static void log_game(void)
 		(unsigned)x.game.slow_answers, (unsigned)x.game.max_lock_us);
 	so_log("game traffic: pads waited up to %u us for the network thread; %u replay transfers",
 		(unsigned)so_client_take_pad_latency_us(), (unsigned)x.game.replay_writes);
+	{
+		u32 hold, hold_send, hold_step;
+		so_client_take_hold_us(&hold, &hold_send, &hold_step);
+		so_log("game traffic: the network thread held the lock up to %u us (sending pads %u us, the connection's step %u us)",
+			(unsigned)hold, (unsigned)hold_send, (unsigned)hold_step);
+	}
 	if (s_reentries)
 		so_log("game: Slippi's input code entered again %u times (inner calls skipped)", (unsigned)s_reentries);
 	if (s_lag_skips)
@@ -1072,6 +1091,8 @@ static void on_online_inputs(const u8 *p)
 			if (ping)
 				melee_wii_ping_text((int)((ping + 500) / 1000));
 		}
+		if (melee_wii_hud_net != NULL && so_rollback_active())
+			melee_wii_hud_net(frame, so_np_max_ping_us(), so_client_config()->delay, so_rollback_loads(), x.game.skips);
 		x.stats.b0_frames++;
 		x.game.frames++;
 		if (x.game.run && x.game.waits_logged < 8) {
@@ -1461,6 +1482,8 @@ static void on_get_match_state(void)
 		so_game_string(user->display_name, 15, r + 0x00F);
 	if (m) {
 		char opponents[64] = "";
+		for (i = 0; i < 4; i++)
+			s_badge[i] = i < m->player_count ? (u8)so_mu_badge(m->players[i].connect_code) : 0;
 		for (i = 0; i < 4 && i < m->player_count; i++) {
 			/* the developers' DEV tag (Melee Unlocked's h_player_badge): by the
 			 * connect code matchmaking named, never a display name */

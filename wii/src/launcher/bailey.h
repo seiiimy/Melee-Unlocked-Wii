@@ -13,5 +13,7 @@ void bailey_intro(void);
 unsigned int bailey_egg_feed(unsigned int in);
 /* Each frame of the main menu, after drawing it: the faces sent so far */
 void bailey_egg_draw(void);
+/* 64x64 0xAARRGGBB: Bailey's face, or Walter's */
+const unsigned int* bailey_face_art(int walter);
 
 #endif

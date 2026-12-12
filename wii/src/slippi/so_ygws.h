@@ -68,6 +68,8 @@ int so_ygws_take_peer(SoYgwsPeer *out);
 void so_ygws_error(char *out, int size);
 /* SO_YGWS_SIGNIN: "Go to <url> and enter <code>" */
 void so_ygws_signin_text(char *out, int size);
+/* The sign-in's link with the code in it (empty when YouGame gave none) */
+void so_ygws_signin_link(char *out, int size);
 /* The room relay, when the punch found no way (yougame_link.cpp
  * own_udp_relay, yougame_room_relay.h): every seat says mu-relay-ok and
  * waits 5 s for the others; then the match's datagrams ride the room as
@@ -80,6 +82,8 @@ void so_ygws_relay_agree(void);
  * YouGame name in `name` ("" when not known yet), 0 when there is none.
  * Needs no session: the launcher's status line. */
 int so_ygws_saved_account(char *name, int size);
+/* The saved sign-in's account code (SEIM#706); 0 when none was saved */
+int so_ygws_saved_code(char *code, int size);
 /* Forgets it (the launcher's "sign in with another account"). */
 void so_ygws_forget_account(void);
 int so_ygws_relay_state(void);

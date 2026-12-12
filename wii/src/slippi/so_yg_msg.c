@@ -329,6 +329,7 @@ int so_yg_device_code_parse(const char *text, u32 len, SoYgDeviceCode *out)
 	so_json_get_string(&doc, "device_code", out->device, sizeof(out->device), "");
 	so_json_get_string(&doc, "user_code", out->user, sizeof(out->user), "");
 	so_json_get_string(&doc, "verification_uri", out->verify, sizeof(out->verify), "");
+	so_json_get_string(&doc, "verification_uri_complete", out->verify_complete, sizeof(out->verify_complete), "");
 	out->expires_s = (u32)so_json_get_long(&doc, "expires_in", 600);
 	out->interval_s = (u32)so_json_get_long(&doc, "interval", 5);
 	if (out->expires_s < 30 || out->expires_s > 3600)

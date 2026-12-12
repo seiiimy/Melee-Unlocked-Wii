@@ -117,6 +117,8 @@ extern volatile u32 so_main_loop_sleep_us;
 void so_client_queue_pad(const SoLocalPad *pad);
 /* The longest a queued pad waited to be sent since the last call, in us. */
 u32 so_client_take_pad_latency_us(void);
+/* The network thread's longest hold of the lock since the last call, and its parts */
+void so_client_take_hold_us(u32 *total, u32 *send, u32 *step_us);
 
 /* Guards every so_np_* call made outside the network thread. */
 void so_client_lock(void);

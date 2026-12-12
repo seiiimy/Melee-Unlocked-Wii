@@ -102,6 +102,12 @@ unsigned int bailey_egg_feed(unsigned int in)
     return taken;
 }
 
+/* The egg's faces for the game's character select (wii/src/hud.c) */
+const unsigned int* bailey_face_art(int walter)
+{
+    return walter ? WALTER_FACE : BAILEY_FACE;
+}
+
 void bailey_egg_draw(void)
 {
     const int size = BAILEY_FACE_SIZE;

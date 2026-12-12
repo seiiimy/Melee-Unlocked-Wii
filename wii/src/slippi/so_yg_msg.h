@@ -112,6 +112,7 @@ typedef struct {
 	char device[128];
 	char user[24];
 	char verify[96];
+	char verify_complete[128];	/* the link with the code in it (a QR code of it) */
 	u32 expires_s, interval_s;
 } SoYgDeviceCode;
 int so_yg_device_code_parse(const char *text, u32 len, SoYgDeviceCode *out);

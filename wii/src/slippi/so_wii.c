@@ -325,6 +325,19 @@ int so_wii_start(const SoWiiSettings* settings)
     if (settings->root[0] != '\0') {
         so_platform_set_root(settings->root);
     }
+    {
+        /* wii/src/hud.c and main.c: each part only when its switch is on */
+        void melee_wii_hud_enable(int mask) __attribute__((weak));
+        void melee_wii_dev_tag_patch(void) __attribute__((weak));
+        int mask = (settings->dev_tag ? 1 : 0) | (settings->css_code ? 2 : 0) |
+                   (settings->online && settings->net_overlay ? 4 : 0);
+        if (melee_wii_hud_enable != NULL)
+            melee_wii_hud_enable(mask);
+        if (settings->dev_tag && melee_wii_dev_tag_patch != NULL)
+            melee_wii_dev_tag_patch();
+        so_log("wii: DEV tag %s, character select code %s, network overlay %s", settings->dev_tag ? "on" : "off",
+               settings->css_code ? "on" : "off", mask & 4 ? "on" : "off");
+    }
     s_local_badge = local_badge();
     {
         char t[8];

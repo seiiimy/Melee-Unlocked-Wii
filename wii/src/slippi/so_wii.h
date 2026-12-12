@@ -29,6 +29,8 @@ typedef struct SoWiiSettings {
     int provider;       /* online matchmaking: 0 Slippi, 1 YouGame (so_yg.h) */
     int early_inputs;   /* the opponents' mid-frame inputs in predictions (so_suggest.c) */
     int net_overlay;    /* the network panel over online games (wii/src/hud.c) */
+    int dev_tag;        /* the developers' DEV tag over their player (hud.c) */
+    int css_code;       /* the character select's Bailey / Walter code (hud.c) */
 } SoWiiSettings;
 
 /* Starts what the settings ask for; 0, or < 0 when the online client or

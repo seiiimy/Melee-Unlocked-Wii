@@ -944,6 +944,10 @@ static void settings(LauncherSettings* s)
           "Use opponents' mid-frame inputs (Slippi 3.7, Melee Unlocked): fewer rollbacks." },
         { NULL, "Network overlay", ON_OFF, 2, &s->net_overlay,
           "Ping, delay frames, rollbacks and a ping graph in a corner of online games." },
+        { "In game", "DEV tag", ON_OFF, 2, &s->dev_tag,
+          "The developers' DEV tag over their player, as in Melee Unlocked." },
+        { NULL, "Bailey code", ON_OFF, 2, &s->css_code,
+          "The character select's Up Up Down Down Left Right Left Right, B A code." },
         /* (no row for config.ini's delay_adjust=1, the delay following the ping during a
          * game too: slippi/so_exi.c has it, off and untested; a line in config.ini turns it on) */
         { "Melee (offline)", "Controller fix", FIX, 3, &s->controller_fix,

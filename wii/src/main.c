@@ -319,6 +319,23 @@ static int site_vanilla(const u32* orig, u32 site, u32 bytes)
     return !s_mod_loaded || orig == NULL || memcmp(orig, (const void*) site, bytes) == 0;
 }
 
+/* hud.c: the DEV tag's two calls in the name tags' step. Patched only when
+ * Settings' DEV tag is on (MtnDewBatman and Seimy 12-11: a crash at every
+ * game start on a real Wii since the build that added them) */
+void melee_wii_tag_coords(void);
+void melee_wii_tag_screen(void);
+
+void melee_wii_dev_tag_patch(void)
+{
+    for (const MeleePatch* p = melee_call_table; p->site != 0; p++) {
+        if (p->target == (void*) melee_wii_tag_coords || p->target == (void*) melee_wii_tag_screen) {
+            put_branch(p->site, p->target, 1);
+            DCFlushRange((void*) (p->site & ~31u), 32);
+            ICInvalidateRange((void*) (p->site & ~31u), 32);
+        }
+    }
+}
+
 /* The port's changes to the game's code: the SDK functions it replaces jump
  * to its own, and the calls it takes over */
 static void image_patch(void)
@@ -345,6 +362,9 @@ static void image_patch(void)
     }
     i = 0;
     for (const MeleePatch* p = melee_call_table; p->site != 0; p++, i++) {
+        if (p->target == (void*) melee_wii_tag_coords || p->target == (void*) melee_wii_tag_screen) {
+            continue; /* the DEV tag's: only when it is on (melee_wii_dev_tag_patch) */
+        }
         if (!site_vanilla(s_call_orig ? &s_call_orig[i] : NULL, p->site, 4)) {
             kept++;
             continue;

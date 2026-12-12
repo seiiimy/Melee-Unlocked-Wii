@@ -54,6 +54,14 @@ int so_wii_net_overlay(void) __attribute__((weak));
 #define NAMETAG_HIDDEN 0x804D6D6Cu /* un_804D6D6C: the tags hidden (a pause, the HUD off) */
 
 static int s_fbw = 640, s_fbh = 480;
+/* Settings' switches (slippi/so_wii.c): 1 the DEV tag, 2 the character select code, 4 the network panel.
+ * Off, nothing here runs (the crash at a real Wii's game start, 12-11, came with this file) */
+static volatile int s_hud_on;
+
+void melee_wii_hud_enable(int mask)
+{
+    s_hud_on = mask;
+}
 
 /* A picture: Y, U, V and alpha a pixel, drawn at (x, y) while `until` is
  * ahead of the retrace count */
@@ -178,6 +186,9 @@ static int live(const Sprite* s, u32 now)
 
 void melee_wii_hud_paint(void* frame)
 {
+    if (s_hud_on == 0) {
+        return;
+    }
     u32 now = VIGetRetraceCount(), a = (u32) frame;
     Sprite faces[FACES_MAX];
     int nfaces = 0, any = 0;
@@ -523,6 +534,9 @@ static s32 s_last_frame = -999;
 
 void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
 {
+    if (!(s_hud_on & 4)) {
+        return;
+    }
     u32 ping = (ping_us + 500) / 1000;
     int fresh = frame < s_last_frame || frame > s_last_frame + 120;
     if (so_wii_net_overlay == NULL || !so_wii_net_overlay()) {
@@ -618,6 +632,9 @@ static u32 s_css_frames;
 /* (mod_fighters.c's melee_wii_css_preload: each frame of the character select screen) */
 void melee_wii_hud_css(void)
 {
+    if (!(s_hud_on & 2)) {
+        return;
+    }
     s_css_until = VIGetRetraceCount() + 3;
     if (s_face_wanted && !s_face_made) {
         faces_make();
@@ -673,6 +690,9 @@ static u32 s_when[4];
 
 void melee_wii_hud_pads(PADStatus* st)
 {
+    if (!(s_hud_on & 2)) {
+        return;
+    }
     u32 now = VIGetRetraceCount();
     if ((s32) (s_css_until - now) <= 0) {
         for (int i = 0; i < 4; i++) {

@@ -7,7 +7,7 @@
 #include <stddef.h>
 
 #ifndef MELEE_WII_VERSION /* (the host tests set their own) */
-#define MELEE_WII_VERSION "1.2.15"
+#define MELEE_WII_VERSION "1.2.16"
 #endif
 /* Where the launcher looks for newer releases (launcher/update.c): the YouGame build's page, a
  * file shaped as GitHub's latest-release answer (tag_name, assets: name, browser_download_url,
@@ -49,6 +49,8 @@ typedef struct LauncherSettings {
     int early_inputs; /* the opponents' mid-frame inputs in predictions (slippi/so_suggest.c), off */
     int net_overlay;  /* the ping, delay, rollbacks and a ping graph over online games (hud.c), off */
     int auto_update;  /* a newer release found at start is installed by itself (launcher/ui.c), on */
+    int dev_tag;      /* the developers' DEV tag in game (hud.c), off */
+    int css_code;     /* the character select's Bailey / Walter code (hud.c), off */
 } LauncherSettings;
 
 void launcher_mod_start(const LauncherSettings* s, void (*progress)(const char* name, int done, int total));

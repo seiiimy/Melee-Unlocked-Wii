@@ -8,6 +8,7 @@
 
 #include "so_ygws.h"
 #include "so_json.h"
+#include "so_config.h"
 #include "so_logsend.h"
 #include "so_platform.h"
 #include "so_socket.h"
@@ -342,12 +343,49 @@ static void write_session(void)
 	memset(text, 0, sizeof(text));
 }
 
+/* The saved sign-in as read at the game's start, on its main thread
+ * (so_ygws_preload_session): the session thread never reads the card
+ * (MtnDewBatman 12-11: YouGame's search crashed where Slippi's played; the
+ * session thread's card read had already hung Seimy's sign-in) */
+static int s_preloaded;
+static char s_pre_site[64], s_pre_refresh[768], s_pre_name[48], s_pre_code[24];
+
+void so_ygws_preload_session(void)
+{
+	static char text[1536];
+	SoJson doc;
+	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1);
+	s_preloaded = 1;
+	s_pre_site[0] = s_pre_refresh[0] = s_pre_name[0] = s_pre_code[0] = '\0';
+	if (n > 0) {
+		text[n] = '\0';
+		if (so_json_parse(&doc, text, (u32)n) == 0 && so_json_type(&doc) == SO_JSON_OBJECT) {
+			so_json_get_string(&doc, "site", s_pre_site, sizeof(s_pre_site), "");
+			so_json_get_string(&doc, "refresh", s_pre_refresh, sizeof(s_pre_refresh), "");
+			so_json_get_string(&doc, "name", s_pre_name, sizeof(s_pre_name), "");
+			so_json_get_string(&doc, "code", s_pre_code, sizeof(s_pre_code), "");
+		}
+	}
+	memset(text, 0, sizeof(text));
+	so_log("yg: the saved sign-in read at the start (%s)", s_pre_refresh[0] ? "there" : "none");
+}
+
 static void load_session(void)
 {
 	static char text[1536];
 	char site[64];
 	SoJson doc;
-	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1);
+	int n;
+	if (s_preloaded) {
+		/* (the start's copy; a newer token this session got stays: only the first search takes it) */
+		if (!s_refresh[0] && strcmp(s_pre_site, s_p.site) == 0) {
+			strlcpy(s_refresh, s_pre_refresh, sizeof(s_refresh));
+			strlcpy(s_name, s_pre_name, sizeof(s_name));
+			strlcpy(s_code, s_pre_code, sizeof(s_code));
+		}
+		return;
+	}
+	n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1);
 	s_refresh[0] = '\0';
 	if (n <= 0)
 		return;
@@ -575,22 +613,39 @@ static int find_build(u32 id)
 		 * that asks with a version older than every listed one ("Replaced
 		 * build": current_build, current_version), so the Wii follows each
 		 * Melee Unlocked release without being changed. */
-		char sys[48], cur_build[96], cur_version[32];
-		so_yg_form_escape(s_p.system, sys, sizeof(sys));
-		so_snprintf(u, sizeof(u), "%s/api/native/builds/by-file?slug=%s&sha256=%s&version=0&system=%s", s_p.site, slug, sha,
-			sys);
-		n = http(id, "GET", u, NULL, NULL, NULL, &status);
-		json_text(s_resp, n, "current_build", cur_build, sizeof(cur_build));
-		json_text(s_resp, n, "current_version", cur_version, sizeof(cur_version));
-		if (cur_build[0] && cur_version[0]) {
-			strlcpy(s_build, cur_build, sizeof(s_build));
-			strlcpy(s_copy_version, cur_version, sizeof(s_copy_version));
+		/* The newest of Windows' and the configured system's live builds (owner 12-11: the PC on 1.0.73
+		 * and the Wii standing in as Linux's 1.0.72 never met; YouGame pools by version) */
+		static const char *const systems[2] = { "windows-x64", NULL };
+		char sys[48], cur_build[96], cur_version[32], best_build[96] = "", best_version[32] = "", best_sys[24] = "";
+		for (int k = 0; k < 2; k++) {
+			const char *one = systems[k] ? systems[k] : s_p.system;
+			if (k == 1 && strcmp(one, systems[0]) == 0)
+				break;
+			so_yg_form_escape(one, sys, sizeof(sys));
+			so_snprintf(u, sizeof(u), "%s/api/native/builds/by-file?slug=%s&sha256=%s&version=0&system=%s", s_p.site, slug,
+				sha, sys);
+			n = http(id, "GET", u, NULL, NULL, NULL, &status);
+			if (stopped(id))
+				return -1;
+			json_text(s_resp, n, "current_build", cur_build, sizeof(cur_build));
+			json_text(s_resp, n, "current_version", cur_version, sizeof(cur_version));
+			if (cur_build[0] && cur_version[0] && (!best_version[0] || so_version_newer(cur_version, best_version))) {
+				strlcpy(best_build, cur_build, sizeof(best_build));
+				strlcpy(best_version, cur_version, sizeof(best_version));
+				strlcpy(best_sys, one, sizeof(best_sys));
+			}
+		}
+		if (best_build[0]) {
+			strlcpy(s_build, best_build, sizeof(s_build));
+			strlcpy(s_copy_version, best_version, sizeof(s_copy_version));
 			s_stand_in = 1;
-			so_log("yg: plays as Melee Unlocked %s (%s, the live build standing in)", cur_version, s_p.system);
+			so_log("yg: plays as Melee Unlocked %s (%s, the live build standing in)", best_version, best_sys);
 			return 0;
 		}
 		so_log("yg: no stand-in build: %d", status);
 	}
+	if (stopped(id))
+		return -1;	/* (cancelled mid-lookup: its cut answer is no verdict; MtnDewBatman 12-11 saw "out of date") */
 	so_log("yg: build lookup answered %d for sha256 %s", status, sha);
 	fail(id, status == 0 ? "Could not reach YouGame"
 		: status == 404 ? "YouGame doesn't recognise this copy (melee-wii): it must be listed on YouGame first"

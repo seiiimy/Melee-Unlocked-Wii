@@ -91,7 +91,10 @@ void update_note_last_crash(void)
         int n;
         snprintf(path, sizeof(path), "%s/logs/log-%d.txt", LAUNCHER_DIR, k);
         n = read_tail(path, &size);
-        if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL)) {
+        /* (and the last run whenever it played online, whatever its end: MtnDewBatman 12-11, a YouGame
+         * failure that was neither a crash nor a freeze sent nothing) */
+        if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL &&
+                       !(k == 1 && strstr(s_crash, "starting Online Play") != NULL))) {
             continue;
         }
         for (int i = 0; i < n; i++) {
@@ -241,7 +244,9 @@ static u32 CheckThread(void* unused)
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
     /* each start's log: shows this Wii reaches the collector, and its network */
     if (s_crash_len > 0) {
-        so_logsend_post_text(strstr(s_crash, "crash:") != NULL ? "crash report (last run)" : "freeze report (last run)",
+        so_logsend_post_text(strstr(s_crash, "crash:") != NULL         ? "crash report (last run)"
+                             : strstr(s_crash, "no new frame") != NULL ? "freeze report (last run)"
+                                                                       : "online run (last run)",
                              s_crash, s_crash_len);
         s_crash_len = 0;
     }

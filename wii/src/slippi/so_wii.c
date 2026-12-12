@@ -330,6 +330,9 @@ int so_wii_start(const SoWiiSettings* settings)
     if (settings->root[0] != '\0') {
         so_platform_set_root(settings->root);
     }
+    if (settings->online) {
+        so_ygws_preload_session(); /* (here, not on the YouGame session's thread) */
+    }
     {
         /* wii/src/hud.c and main.c: each part only when its switch is on */
         void melee_wii_hud_enable(int mask) __attribute__((weak));

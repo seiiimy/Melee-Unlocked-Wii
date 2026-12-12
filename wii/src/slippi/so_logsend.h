@@ -15,6 +15,8 @@
 /* Starts a send now (when the network is up and none went out lately).
  * `why` is a short reason, such as the error shown. Never blocks. */
 void so_logsend_trigger(const char *why);
+/* Sends `text` now, from this thread (the last run's crash report); 0 when the collector has it */
+int so_logsend_post_text(const char *why, const char *text, int len);
 
 /* so_platform_ogc.c: the last log lines (up to `size` - 1 bytes, oldest
  * first, NUL-terminated); returns their length */

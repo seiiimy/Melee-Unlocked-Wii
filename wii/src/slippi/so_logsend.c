@@ -39,7 +39,14 @@ static void url_escape(const char *in, char *out, int size)
 /* One POST of the log: over TLS (443) or plain (80). 0 when the collector
  * said it has it. Its own connection each time (malloc'd): a stuck one never
  * holds the next attempt's. */
+static int post_buf(u32 addr, int tls, const char *hbuf, int head, const char *body, int len);
+
 static int post(u32 addr, int tls, int head, int len)
+{
+	return post_buf(addr, tls, s_head, head, s_tail, len);
+}
+
+static int post_buf(u32 addr, int tls, const char *hbuf, int head, const char *body, int len)
 {
 	char answer[64];
 	int n, ok;
@@ -51,7 +58,7 @@ static int post(u32 addr, int tls, int head, int len)
 		free(t);
 		return -1;
 	}
-	if (so_tls_write(t, s_head, (u32)head) < 0 || so_tls_write(t, s_tail, (u32)len) < 0) {
+	if (so_tls_write(t, hbuf, (u32)head) < 0 || so_tls_write(t, body, (u32)len) < 0) {
 		so_tls_close(t);
 		free(t);
 		return -1;
@@ -89,6 +96,29 @@ static u32 SendThread(void *unused)
 	so_log("logsend: %u bytes of log %s", (unsigned)len, how == 1 ? "sent (TLS)" : how == 2 ? "sent (plain)" : "NOT sent");
 	s_busy = 0;
 	return 0;
+}
+
+/* A given text (the last run's crash report, launcher/update.c), sent now
+ * from the caller's thread: TLS, then plain. 0 when the collector has it. */
+int so_logsend_post_text(const char *why, const char *text, int len)
+{
+	char head[512], esc[200];
+	u32 addr;
+	int n;
+	if (text == NULL || len <= 0 || so_local_ip() == 0)
+		return -1;
+	url_escape(why ? why : "", esc, sizeof(esc));
+	n = so_snprintf(head, sizeof(head),
+		"POST /log?v=%s&why=%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: melee-wii\r\nContent-Type: text/plain\r\n"
+		"Content-Length: %d\r\nConnection: close\r\n\r\n", MELEE_WII_VERSION, esc, SO_LOGSEND_HOST, len);
+	if (so_resolve(SO_LOGSEND_HOST, &addr) < 0)
+		return -1;
+	if (post_buf(addr, 1, head, n, text, len) == 0 || post_buf(addr, 0, head, n, text, len) == 0) {
+		so_log("logsend: the last run's crash report sent (%d bytes)", len);
+		return 0;
+	}
+	so_log("logsend: the last run's crash report NOT sent");
+	return -1;
 }
 
 /* (a send stuck longer than this, in a connect that never returns, no longer

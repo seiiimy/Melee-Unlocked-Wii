@@ -219,7 +219,6 @@ void melee_wii_launch(void)
     so.controller_fix = s.controller_fix;
     so.lag = s.lag_reduction;
     so.early_inputs = s.early_inputs;
-    so.net_overlay = s.net_overlay;
     so.pal = s.pal;
     so.mods = s.mods;
     so.stages = s.stages;

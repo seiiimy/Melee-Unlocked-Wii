@@ -133,19 +133,6 @@ void so_client_queue_pad(const SoLocalPad *pad)
 	so_event_signal(&c.wake);
 }
 
-/* How long the network thread held the lock in one pass (the game's
- * answers wait for it): the longest, and its parts (the pads' send, the
- * service's step) */
-static u32 s_hold_max, s_hold_send, s_hold_step;
-
-void so_client_take_hold_us(u32 *total, u32 *send, u32 *step_us)
-{
-	*total = s_hold_max;
-	*send = s_hold_send;
-	*step_us = s_hold_step;
-	s_hold_max = s_hold_send = s_hold_step = 0;
-}
-
 u32 so_client_take_pad_latency_us(void)
 {
 	u32 v = pad_latency_max;
@@ -527,7 +514,7 @@ static u32 NetworkThread(void *unused)
 {
 	(void)unused;
 	for (;;) {
-		u32 wait = IDLE_US, t_held, t_send, t_step;
+		u32 wait = IDLE_US;
 		if (c.state == SO_CLIENT_SEARCHING || c.state == SO_CLIENT_CONNECTING ||
 		    c.state == SO_CLIENT_CONNECTED || c.state == SO_CLIENT_DISCONNECTED)
 			wait = so_np_wait_hint_us(SERVICE_US);
@@ -541,7 +528,6 @@ static u32 NetworkThread(void *unused)
 
 		SO_TRACE(SO_THREAD_NET);
 		so_mutex_lock(&c.lock);
-		t_held = so_time_us();
 		if (c.cancel_requested) {
 			c.cancel_requested = 0;
 			stop_all();
@@ -554,19 +540,9 @@ static u32 NetworkThread(void *unused)
 			begin_search();
 		}
 		SO_TRACE(SO_THREAD_NET);
-		t_send = so_time_us();
 		send_queued_pads();	/* first: they are the game's inputs */
-		t_step = so_time_us();
 		step();
 		update_status();
-		{
-			u32 now = so_time_us();
-			if (c.state == SO_CLIENT_CONNECTED && now - t_held > s_hold_max) {	/* (in play: not a search's start) */
-				s_hold_max = now - t_held;
-				s_hold_send = t_step - t_send;
-				s_hold_step = now - t_step;
-			}
-		}
 		so_mutex_unlock(&c.lock);
 
 		forward_logs();

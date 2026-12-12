@@ -269,13 +269,6 @@ static void log_memory(const char *when)
            (unsigned) end, (unsigned) (lo / 1024));
 }
 
-/* MEM2 at a point of the start (a real Wii keeps some 2 MB more of it than
- * Dolphin: these say where) */
-void so_mem2_checkpoint(const char *when)
-{
-    log_memory(when);
-}
-
 /* The savestates' memory (AREA_0 + AREA_1 of MEM2, two blocks to find room
  * for), taken once as Slippi Online starts with rollback chosen, before the
  * game's ARAM and the files kept in RAM split the heap, and kept: at a
@@ -538,12 +531,6 @@ int so_rollback_enabled(void)
 int so_rollback_active(void)
 {
     return s_ready;
-}
-
-/* The game's rollbacks so far (wii/src/hud.c's network panel) */
-u32 so_rollback_loads(void)
-{
-    return s_stats.loads;
 }
 
 /* wii/src/mmu_track.c: the pages the game writes */

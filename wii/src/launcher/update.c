@@ -42,6 +42,38 @@ static volatile int s_state = UPDATE_IDLE;
 /* the start's network: 0 not asked, 1 coming up (net_init), 2 up, -1 failed */
 static volatile int s_net;
 
+/* The last run's log when it ended in a crash (log-1.txt: the log rotates at
+ * each start), read on the launcher's thread (the card from another thread
+ * hung on Seimy's Wii), sent by the check once the network is up */
+static char s_crash[16 * 1024];
+static int s_crash_len;
+
+void update_note_last_crash(void)
+{
+    char path[96];
+    FILE* f;
+    long size;
+    snprintf(path, sizeof(path), "%s/logs/log-1.txt", LAUNCHER_DIR);
+    s_crash_len = 0;
+    if ((f = fopen(path, "rb")) == NULL) {
+        return;
+    }
+    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0) {
+        long from = size > (long) sizeof(s_crash) - 1 ? size - (long) sizeof(s_crash) + 1 : 0;
+        if (fseek(f, from, SEEK_SET) == 0) {
+            s_crash_len = (int) fread(s_crash, 1, sizeof(s_crash) - 1, f);
+        }
+    }
+    fclose(f);
+    if (s_crash_len < 0) {
+        s_crash_len = 0;
+    }
+    s_crash[s_crash_len] = '\0';
+    if (strstr(s_crash, "crash:") == NULL) {
+        s_crash_len = 0;
+    }
+}
+
 int update_net_state(void)
 {
     return s_net;
@@ -166,6 +198,10 @@ static u32 CheckThread(void* unused)
            (unsigned) (so_time_ms() - start - net_ms), s_version);
     s_state = so_version_newer(s_version, MELEE_WII_VERSION) ? UPDATE_AVAILABLE : UPDATE_NONE;
     /* each start's log: shows this Wii reaches the collector, and its network */
+    if (s_crash_len > 0) {
+        so_logsend_post_text("crash report (last run)", s_crash, s_crash_len);
+        s_crash_len = 0;
+    }
     so_logsend_trigger("launcher start");
     return 0;
 }

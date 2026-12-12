@@ -134,16 +134,9 @@ static u32 tv_mode_for_wii(u32 tv_mode)
     }
 }
 
-/* wii/src/hud.c: the DEV tag, the character select's egg, the network panel */
-void melee_wii_hud_paint(void* fb) __attribute__((weak));
-void melee_wii_hud_mode(int fb_width, int xfb_height) __attribute__((weak));
-
 void VIConfigure(GXRenderModeObj* rm)
 {
     GXRenderModeObj mode = *rm;
-    if (melee_wii_hud_mode != NULL) {
-        melee_wii_hud_mode(rm->fbWidth, rm->xfbHeight);
-    }
     mode.viTVmode = tv_mode_for_wii(mode.viTVmode);
     if (CONF_GetAspectRatio() == 1) {
         mode.viWidth = 704;
@@ -159,9 +152,6 @@ void VIFlush(void)
 
 void VISetNextFrameBuffer(void* fb)
 {
-    if (melee_wii_hud_paint != NULL) {
-        melee_wii_hud_paint(fb);
-    }
     VIDEO_SetNextFramebuffer(fb);
     melee_wii_stall_frame();
 }

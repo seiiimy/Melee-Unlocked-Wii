@@ -20,6 +20,8 @@ const char* update_error(void);
 void update_wait(int ms);
 /* The start's network (the check brings it up): 0 not asked, 1 coming up, 2 up, -1 failed */
 int update_net_state(void);
+/* The launcher's thread, before update_check_start: notes the last run's crash report (sent by the check) */
+void update_note_last_crash(void);
 
 /* Downloads the release, checks it, and writes its files over this card's
  * (the player's settings, saves and account are not in it). Returns 0, or

@@ -350,7 +350,9 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     if (s_yg_signed_in) {
         snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Signed in as %s.", s_yg_name[0] ? s_yg_name : "a YouGame account");
     } else {
-        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), "Sign in, or make a free account, with your phone.");
+        snprintf(sub[ITEM_YOUGAME], sizeof(sub[0]), update_net_state() == -1
+                 ? "Your Wii isn't online: run the Connection Test in Wii Settings > Internet."
+                 : "Sign in, or make a free account, with your phone.");
     }
     snprintf(sub[ITEM_SETTINGS], sizeof(sub[0]), "Codes, replays, delay, rumble and other options.");
     snprintf(sub[ITEM_INFO], sizeof(sub[0]), "Check your disc and files.");
@@ -441,7 +443,14 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         card_status(cx + 14, cy + 36, "Slippi", st->have_account, line);
         card_status(cx + 14, cy + 62, "YouGame", s_yg_signed_in,
                     s_yg_signed_in ? (s_yg_name[0] ? s_yg_name : "signed in") : "not signed in (free: YouGame)");
-        card_status(cx + 14, cy + 88, "Connection", s_link > 0 ? 1 : -1, s_link >= 0 ? so_link_name(s_link) : "...");
+        /* (MtnDewBatman 12-11: a Wii that is not online is told so, with where to look) */
+        if (update_net_state() == -1) {
+            card_status(cx + 14, cy + 88, "Connection", 0, "not online: Wii Settings > Internet > Connection Test");
+        } else if (update_net_state() == 1) {
+            card_status(cx + 14, cy + 88, "Connection", -1, "connecting...");
+        } else {
+            card_status(cx + 14, cy + 88, "Connection", s_link > 0 ? 1 : -1, s_link >= 0 ? so_link_name(s_link) : "...");
+        }
     }
     gfx_text(&font_small, cx, 372, MU_FAINT, "Melee for the Wii " MELEE_WII_VERSION "  \xC2\xB7  YouGame + Slippi Online");
     gfx_text(&font_small, cx, 448, MU_DIM, "A  choose     + / X  settings     - / Z  game info     Y  help");
@@ -928,8 +937,6 @@ static void settings(LauncherSettings* s)
           "Auto picks it from the ping: fewer frames on a good connection, more on a worse one." },
         { NULL, "Early inputs", ON_OFF, 2, &s->early_inputs,
           "Use opponents' mid-frame inputs (Slippi 3.7, Melee Unlocked): fewer rollbacks." },
-        { NULL, "Network overlay", ON_OFF, 2, &s->net_overlay,
-          "Ping, delay frames, rollbacks and a ping graph in a corner of online games." },
         /* (no row for config.ini's delay_adjust=1, the delay following the ping during a
          * game too: slippi/so_exi.c has it, off and untested; a line in config.ini turns it on) */
         { "Melee (offline)", "Controller fix", FIX, 3, &s->controller_fix,
@@ -1252,6 +1259,7 @@ int launcher_ui(LauncherSettings* s)
      * (below the launcher's priority: the menu is not held up). Nothing is
      * installed by itself: Check for updates' line says a newer one is out,
      * and choosing it installs it. */
+    update_note_last_crash(); /* (the last run's crash report: the check sends it once online) */
     update_check_start();
     for (int i = 0; i < s_mod_count; i++) {
         if (strcmp(s_mods[i].path, s->mod_path) == 0) {

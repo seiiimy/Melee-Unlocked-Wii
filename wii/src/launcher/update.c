@@ -48,6 +48,26 @@ static volatile int s_net;
 static char s_crash[16 * 1024];
 static int s_crash_len;
 
+/* Whether the whole log has `what` anywhere (a run's start lines are far before its last 16 KB) */
+static int s_played_online;
+
+static void scan_whole(FILE* f)
+{
+    static char chunk[4096 + 64];
+    size_t carry = 0, n;
+    s_played_online = 0;
+    while ((n = fread(chunk + carry, 1, 4096, f)) > 0) {
+        size_t len = carry + n;
+        chunk[len] = '\0';
+        if (strstr(chunk, "starting Online Play") != NULL || strstr(chunk, "starting the game") != NULL) {
+            s_played_online = 1;
+            return;
+        }
+        carry = len < 32 ? len : 32; /* (a line split across two reads) */
+        memmove(chunk, chunk + len - carry, carry);
+    }
+}
+
 /* A log's last 16 KB into s_crash; its size in *size */
 static int read_tail(const char* path, long* size)
 {
@@ -57,6 +77,8 @@ static int read_tail(const char* path, long* size)
     if (f == NULL) {
         return 0;
     }
+    scan_whole(f);
+    fseek(f, 0, SEEK_SET);
     if (fseek(f, 0, SEEK_END) == 0 && (*size = ftell(f)) > 0) {
         long from = *size > (long) sizeof(s_crash) - 1 ? *size - (long) sizeof(s_crash) + 1 : 0;
         if (fseek(f, from, SEEK_SET) == 0) {
@@ -94,7 +116,7 @@ void update_note_last_crash(void)
         /* (and the last run whenever it played online, whatever its end: MtnDewBatman 12-11, a YouGame
          * failure that was neither a crash nor a freeze sent nothing) */
         if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL &&
-                       !(k == 1 && strstr(s_crash, "starting Online Play") != NULL))) {
+                       !(k == 1 && s_played_online))) {
             continue;
         }
         for (int i = 0; i < n; i++) {

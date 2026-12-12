@@ -19,6 +19,7 @@
  * has in use). */
 
 #include <gccore.h>
+#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -62,11 +63,14 @@ typedef struct Sprite {
     volatile u32 until;
 } Sprite;
 
-static u8 s_badge_pix[4][BADGE_W * BADGE_H * 4];
+/* (each picture's memory taken the first time it is needed, in the game's
+ * thread: MEM2 is short on a real Wii, Seimy 12-11) */
+static u8* s_badge_pix[4];
 static Sprite s_badge[4];
-static u8 s_panel_pix[PANEL_W * PANEL_H * 4];
+static u8* s_panel_pix;
 static Sprite s_panel;
-static u8 s_face_pix[2][FACE * FACE * 4];
+static u8* s_face_pix[2];
+static volatile int s_face_wanted;
 static int s_face_made;
 static struct {
     int x, y, vx, vy, walter;
@@ -369,10 +373,14 @@ static void badge_make(int slot, float x, float y, int style)
     const float w = lead + 3.0f * side * 0.86f + pad * 2.0f;
     const float sx = (float) s_fbw / 640.0f, sy = (float) s_fbh / 480.0f;
     const float left_px = x * sx - w * 0.5f, cy_px = (y - 28.0f) * sy;
-    u8* pix = s_badge_pix[slot];
+    u8* pix;
+    if (s_badge_pix[slot] == NULL && (s_badge_pix[slot] = (u8*) memalign(32, BADGE_W * BADGE_H * 4)) == NULL) {
+        return;
+    }
+    pix = s_badge_pix[slot];
     Sprite* sp = &s_badge[slot];
     const float ox = floorf(left_px) - 2.0f, oy = floorf(cy_px) - (float) (BADGE_H / 2);
-    memset(pix, 0, sizeof(s_badge_pix[0]));
+    memset(pix, 0, BADGE_W * BADGE_H * 4);
     /* (in the picture: from its corner) */
     const float l = left_px - ox, cy = cy_px - oy;
     for (int pass = 0; pass < 2; pass++) {
@@ -540,7 +548,11 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
     s_waits_shown = waited;
     if (frame % 4 == 0 || fresh) {
         char line[64];
-        u8* pix = s_panel_pix;
+        u8* pix;
+        if (s_panel_pix == NULL && (s_panel_pix = (u8*) memalign(32, PANEL_W * PANEL_H * 4)) == NULL) {
+            return;
+        }
+        pix = s_panel_pix;
         const u32 ping_col = ping < 60 ? 0x7CFC8A : ping < 120 ? 0xFFE066 : 0xFF6B6B;
         for (int i = 0; i < PANEL_W * PANEL_H; i++) { /* the panel's dark back */
             u8* p = pix + i * 4;
@@ -586,6 +598,11 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
 static void faces_make(void)
 {
     for (int k = 0; k < 2; k++) {
+        if (s_face_pix[k] == NULL && (s_face_pix[k] = (u8*) memalign(32, FACE * FACE * 4)) == NULL) {
+            return;
+        }
+    }
+    for (int k = 0; k < 2; k++) {
         const unsigned int* art = bailey_face_art(k);
         for (int i = 0; i < FACE * FACE; i++) {
             u8* p = s_face_pix[k] + i * 4;
@@ -602,6 +619,9 @@ static u32 s_css_frames;
 void melee_wii_hud_css(void)
 {
     s_css_until = VIGetRetraceCount() + 3;
+    if (s_face_wanted && !s_face_made) {
+        faces_make();
+    }
     s_css_frames++;
     for (int i = 0; i < s_face_count && i < FACES_MAX; i++) {
         s_faces[i].x += s_faces[i].vx;
@@ -621,9 +641,7 @@ static void send_face(int walter)
 {
     u32 r = VIGetRetraceCount() * 2654435761u;
     int i = s_face_count < FACES_MAX ? s_face_count : s_face_next++ % FACES_MAX; /* then the oldest leaves */
-    if (!s_face_made) {
-        faces_make();
-    }
+    s_face_wanted = 1; /* (the pictures are made in the game's thread: melee_wii_hud_css) */
     s_faces[i].x = (s_fbw / 2 - FACE / 2) & ~1;
     s_faces[i].y = s_fbh / 2 - FACE / 2;
     s_faces[i].vx = (int) ((r >> 8) % 5) + 2;

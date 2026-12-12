@@ -166,6 +166,9 @@ def main():
         z.writestr('apps/melee/boot.dol', dol.read_bytes())
         z.writestr('apps/melee/meta.xml', meta)
         z.writestr('apps/melee/icon.png', (REL / 'apps/melee/icon.png').read_bytes())
+        # the launcher's pictures (MU's mark, Bailey): read from the card, freed before the game (MEM2)
+        for art in sorted((REL / 'apps/melee/art').glob('*.bin')):
+            z.writestr(f'apps/melee/art/{art.name}', art.read_bytes())
         z.writestr('apps/melee/codes/README.txt', crlf(CODES))
         for path, data in shipped.items():
             z.writestr(path, data)

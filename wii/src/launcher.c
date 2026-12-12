@@ -157,6 +157,7 @@ void launcher_mod_start(const LauncherSettings* s, void (*progress)(const char* 
 
 /* launcher/ui.c: the screen; returns with the settings to start with */
 int launcher_ui(LauncherSettings* settings);
+void launcher_art_free(void); /* launcher/ui.c: its pictures, before the game */
 
 void melee_wii_launch(void)
 {
@@ -171,8 +172,12 @@ void melee_wii_launch(void)
     launcher_settings_load(&s, LAUNCHER_SETTINGS);
     before = s;
     /* written only when changed: the fewer writes to the card the better */
-    if (launcher_ui(&s) == 0 && memcmp(&before, &s, sizeof(s)) != 0) {
-        launcher_settings_save(&s, LAUNCHER_SETTINGS);
+    {
+        int ui = launcher_ui(&s);
+        launcher_art_free();
+        if (ui == 0 && memcmp(&before, &s, sizeof(s)) != 0) {
+            launcher_settings_save(&s, LAUNCHER_SETTINGS);
+        }
     }
 
     if (s.mode == LAUNCH_MOD) {

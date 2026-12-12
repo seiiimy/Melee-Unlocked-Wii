@@ -19,8 +19,6 @@
 #include "gfx.h"
 #include "bailey.h"
 #include "qr.h"
-#include "mu_mark_art.h"
-#include "bailey_rail_art.h"
 #include "../slippi/so_ygws.h"
 #include "input.h"
 #include "md5.h"
@@ -270,6 +268,50 @@ static int s_items[ITEM_COUNT], s_item_count;
 #define MU_WARN 0xE5A84A
 #define MU_BAD 0xE06B5B
 #define RAIL_W 176
+
+/* The launcher's pictures, from sd:/apps/melee/art (MEM2 is short on a real Wii, Seimy 12-11: in the
+ * program they took it from the game for good); freed before the game (launcher_art_free) */
+typedef struct Art {
+    unsigned int* px;
+    int w, h;
+} Art;
+static Art s_mark, s_dog92, s_dog60;
+
+static void art_load(Art* a, const char* name)
+{
+    char path[128];
+    unsigned char hdr[4];
+    FILE* f;
+    if (a->px != NULL) {
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/art/%s", LAUNCHER_DIR, name);
+    if ((f = fopen(path, "rb")) == NULL) {
+        return;
+    }
+    if (fread(hdr, 1, 4, f) == 4) {
+        int w = hdr[0] << 8 | hdr[1], h = hdr[2] << 8 | hdr[3];
+        if (w > 0 && h > 0 && w <= 256 && h <= 256 && (a->px = (unsigned int*) malloc((size_t) (w * h * 4))) != NULL) {
+            if (fread(a->px, 4, (size_t) (w * h), f) == (size_t) (w * h)) {
+                a->w = w;
+                a->h = h;
+            } else {
+                free(a->px);
+                a->px = NULL;
+            }
+        }
+    }
+    fclose(f);
+}
+
+void launcher_art_free(void)
+{
+    Art* all[3] = { &s_mark, &s_dog92, &s_dog60 };
+    for (int i = 0; i < 3; i++) {
+        free(all[i]->px);
+        all[i]->px = NULL;
+    }
+}
 #define NAV_Y 128
 #define NAV_PITCH 36
 #define NAV_H 30
@@ -278,7 +320,7 @@ static void card_status(int x, int y, const char* label, int ok, const char* tex
 {
     gfx_round_rect(x, y + 5, 9, 9, 4, ok > 0 ? MU_OK : ok == 0 ? MU_BAD : MU_WARN, 255);
     gfx_text(&font_small, x + 16, y, MU_DIM, label);
-    text_fit(&font_small, x + 110, y, MU_TEXT, text, 292, 0);
+    text_fit(&font_small, x + 110, y, MU_TEXT, text, gfx_width() - x - 150, 0);
 }
 
 static void draw_main(int focus_index, const SlippiStatus* st)
@@ -293,7 +335,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     char sub[ITEM_COUNT][120];
     char line[128];
     const char* button;
-    int x = left(), cx, focus_item = s_items[focus_index < s_item_count ? focus_index : 0];
+    int x = 0, cx, focus_item = s_items[focus_index < s_item_count ? focus_index : 0];
     snprintf(sub[ITEM_MELEE], sizeof(sub[0]), "The original game, with the launcher's settings.");
     if (s_mod_count > 0) {
         const ModDisc* m = &s_mods[s_mod_pick];
@@ -320,10 +362,18 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     snprintf(sub[ITEM_EXIT], sizeof(sub[0]), "Back to the Homebrew Channel.");
 
     /* the rail */
+    art_load(&s_mark, "mu_mark.bin");
+    art_load(&s_dog92, "bailey92.bin");
+    art_load(&s_dog60, "bailey60.bin");
+    /* (16:9, owner 12-11: the rail at the screen's edge as on a PC, the page over the rest of the width) */
     gfx_gradient_v(0, 0, x + RAIL_W, gfx_height(), MU_RAIL_TOP, MU_RAIL_BOT);
     gfx_gradient_v(x + RAIL_W, 0, gfx_width() - x - RAIL_W, gfx_height(), MU_CONTENT_TOP, MU_CONTENT_BOT);
     gfx_rect(x + RAIL_W - 1, 0, 1, gfx_height(), MU_DIVIDER, 255);
-    gfx_image(MU_MARK, MU_MARK_W, MU_MARK_H, x + (RAIL_W - MU_MARK_W) / 2, 14, 1);
+    if (s_mark.px != NULL) {
+        gfx_image(s_mark.px, s_mark.w, s_mark.h, x + (RAIL_W - s_mark.w) / 2, 14, 1);
+    } else {
+        text_fit(&font_title, x + 20, 40, MU_TEXT, "Melee", RAIL_W - 30, 0);
+    }
     for (int n = 0; n < s_item_count; n++) {
         int i = s_items[n], y = NAV_Y + n * NAV_PITCH;
         const char* name = i == ITEM_MOD && !s_mods[s_mod_pick].is_20xx ? "Modded Melee" : navs[i];
@@ -340,18 +390,18 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     {
         /* (owner 12-11: "the original Bailey", Melee Unlocked's rail picture) */
         const int room = gfx_height() - 4 - (NAV_Y + s_item_count * NAV_PITCH);
-        if (room >= 92) {
-            gfx_image(BAILEY_RAIL_92, 92, 92, x + (RAIL_W - 92) / 2, gfx_height() - 92 - 4, 1);
-        } else if (room >= 60) {
-            gfx_image(BAILEY_RAIL_60, 60, 60, x + (RAIL_W - 60) / 2, gfx_height() - 60 - 4, 1);
+        if (room >= 92 && s_dog92.px != NULL) {
+            gfx_image(s_dog92.px, 92, 92, x + (RAIL_W - 92) / 2, gfx_height() - 92 - 4, 1);
+        } else if (room >= 60 && s_dog60.px != NULL) {
+            gfx_image(s_dog60.px, 60, 60, x + (RAIL_W - 60) / 2, gfx_height() - 60 - 4, 1);
         }
     }
 
     /* the page: the chosen entry */
-    cx = x + RAIL_W + 24;
+    cx = RAIL_W + 32;
     text_fit(&font_title, cx, 30, MU_TEXT,
              focus_item == ITEM_MOD && !s_mods[s_mod_pick].is_20xx ? "Modded Melee" : titles[focus_item], 600 - RAIL_W - 24 - 20, 0);
-    text_wrapped(&font_body, cx, 78, 22, MU_DIM, sub[focus_item], 640 - RAIL_W - 48, 3);
+    text_wrapped(&font_body, cx, 78, 22, MU_DIM, sub[focus_item], gfx_width() - cx - 40, 3);
     button = focus_item == ITEM_MELEE || focus_item == ITEM_MOD ? "PLAY"
              : focus_item == ITEM_ONLINE                       ? "PLAY ONLINE"
              : focus_item == ITEM_YOUGAME                      ? (s_yg_signed_in ? "ACCOUNT" : "SIGN IN")
@@ -374,7 +424,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
 
     /* the status cards */
     {
-        int cy = 236, cw = 640 - RAIL_W - 44;
+        int cy = 236, cw = gfx_width() - cx - 40 > 600 ? 600 : gfx_width() - cx - 40;
         char path[128];
         gfx_round_rect(cx - 1, cy - 1, cw + 2, 120, 10, MU_CARD_BORDER, 255);
         gfx_round_rect(cx, cy, cw, 118, 10, MU_CARD, 255);
@@ -1262,7 +1312,7 @@ int launcher_ui(LauncherSettings* s)
                 s_items[s_item_count++] = i;
             }
         }
-        pointed = pointed_row(NAV_Y, NAV_PITCH, NAV_H, s_item_count, 10, RAIL_W - 10);
+        pointed = pointed_row(NAV_Y, NAV_PITCH, NAV_H, s_item_count, 10 - left(), RAIL_W - 10 - left());
         if (pointed >= 0) {
             focus = pointed;
         }

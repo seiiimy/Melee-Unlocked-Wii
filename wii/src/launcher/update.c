@@ -561,3 +561,145 @@ int update_install(void (*progress)(const char* what, int done, int total), char
     free(zip);
     return 0;
 }
+
+/* ---- other versions (owner 12-11: wize's original port and every earlier release, started from
+ * here while this launcher stays installed) ---------------------------------------------------- */
+#define VERSIONS_URL "https://melee-wii-yougame.pages.dev/releases/versions.json"
+static UpdateVersion s_versions[UPDATE_VERSIONS_MAX];
+
+int update_versions_fetch(const UpdateVersion** out, char* error, int error_size)
+{
+    u8* body = NULL;
+    u32 len = 0;
+    SoJson doc, list, v;
+    int n, count = 0;
+    if (so_https_get(VERSIONS_URL, "application/json", USER_AGENT, 1u << 18, &body, &len, NULL, NULL, error,
+                     error_size) < 0)
+    {
+        return -1;
+    }
+    if (so_json_parse(&doc, (const char*) body, len) < 0 || so_json_get(&doc, "versions", &list) < 0) {
+        free(body);
+        snprintf(error, error_size, "The version list could not be read");
+        return -1;
+    }
+    n = so_json_count(&list);
+    for (int i = 0; i < n && count < UPDATE_VERSIONS_MAX; i++) {
+        UpdateVersion* e = &s_versions[count];
+        char sha[72];
+        memset(e, 0, sizeof(*e));
+        so_json_at(&list, i, &v);
+        so_json_get_string(&v, "version", e->version, sizeof(e->version), "");
+        so_json_get_string(&v, "label", e->label, sizeof(e->label), "");
+        so_json_get_string(&v, "note", e->note, sizeof(e->note), "");
+        so_json_get_string(&v, "url", e->url, sizeof(e->url), "");
+        so_json_get_string(&v, "sha256", sha, sizeof(sha), "");
+        if (!e->version[0] || strncmp(e->url, "https://", 8) != 0 || strlen(sha) != 64) {
+            continue;
+        }
+        e->have_sha = 1;
+        for (int k = 0; k < 32; k++) {
+            int b = hex_byte(sha + 2 * k);
+            if (b < 0) {
+                e->have_sha = 0;
+                break;
+            }
+            e->sha256[k] = (u8) b;
+        }
+        if (e->have_sha) {
+            count++;
+        }
+    }
+    free(body);
+    if (count == 0) {
+        snprintf(error, error_size, "The version list is empty");
+        return -1;
+    }
+    *out = s_versions;
+    return count;
+}
+
+int melee_wii_run_dol(const u8* dol, u32 len, char* why, int why_size); /* main.c */
+
+/* wize's releases ask GitHub for wize's newest and would install it over this launcher: in the copy
+ * started, their check asks this site's page instead (the newest of these releases) */
+static void redirect_update_url(u8* dol, u32 len)
+{
+    static const char from[] = "https://api.github.com/repos/wize-logic/melee-wii/releases/latest";
+    static const char to[] = MELEE_WII_UPDATE_URL;
+    const u32 n = sizeof(from) - 1;
+    for (u32 i = 0; i + n <= len; i++) {
+        if (dol[i] == 'h' && memcmp(dol + i, from, n) == 0) {
+            memset(dol + i, 0, n);
+            memcpy(dol + i, to, sizeof(to) - 1);
+            so_log("versions: its update check asks %s", to);
+        }
+    }
+}
+
+int update_run_version(const UpdateVersion* v, void (*progress)(const char* what, int done, int total), char* error,
+                       int error_size)
+{
+    Ctx ctx = { progress };
+    u8 *zip = NULL, *dol = NULL, digest[32];
+    u32 zip_len = 0, eocd = 0, count, at, dol_len = 0;
+    br_sha256_context sha;
+    progress("Downloading", 0, 0);
+    so_log("versions: %s from %s", v->version, v->url);
+    if (so_https_get(v->url, "application/octet-stream", USER_AGENT, ZIP_MAX, &zip, &zip_len, download_progress, &ctx,
+                     error, error_size) < 0)
+    {
+        return -1;
+    }
+    br_sha256_init(&sha);
+    br_sha256_update(&sha, zip, zip_len);
+    br_sha256_out(&sha, digest);
+    if (memcmp(digest, v->sha256, 32) != 0) {
+        free(zip);
+        snprintf(error, error_size, "The download is not that release's file (SHA-256)");
+        return -1;
+    }
+    for (u32 i = zip_len >= 22 ? zip_len - 22 : 0; i > 0 && zip_len - i < 65558; i--) {
+        if (le32(zip + i) == 0x06054B50) {
+            eocd = i;
+            break;
+        }
+    }
+    if (eocd == 0) {
+        free(zip);
+        snprintf(error, error_size, "The download is not a zip");
+        return -1;
+    }
+    count = le16(zip + eocd + 10);
+    at = le32(zip + eocd + 16);
+    for (u32 i = 0; i < count && dol == NULL; i++) {
+        u32 nlen;
+        if (at + 46 > zip_len || le32(zip + at) != 0x02014B50) {
+            break;
+        }
+        nlen = le16(zip + at + 28);
+        if (at + 46 + nlen > zip_len) {
+            break;
+        }
+        if (nlen == 19 && memcmp(zip + at + 46, "apps/melee/boot.dol", 19) == 0) {
+            dol = extract(zip, zip_len, zip + at, &dol_len);
+            if (dol == NULL) {
+                free(zip);
+                snprintf(error, error_size, "Its boot.dol in the zip is damaged");
+                return -1;
+            }
+        }
+        at += 46 + nlen + le16(zip + at + 30) + le16(zip + at + 32);
+    }
+    free(zip);
+    if (dol == NULL) {
+        snprintf(error, error_size, "The zip has no apps/melee/boot.dol");
+        return -1;
+    }
+    redirect_update_url(dol, dol_len);
+    progress("Starting", 1, 1);
+    melee_wii_run_dol(dol, dol_len, error, error_size); /* (returns only when it can't) */
+    so_log("versions: could not start %s: %s", v->version, error);
+    free(dol);
+    return -1;
+}

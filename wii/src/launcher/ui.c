@@ -235,7 +235,7 @@ static int pointed_row(int top, int pitch, int h, int count, int x_from, int x_t
 
 /* ---- the main screen ----------------------------------------------------- */
 
-enum { ITEM_MELEE, ITEM_ONLINE, ITEM_YOUGAME, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_EXIT, ITEM_COUNT };
+enum { ITEM_MELEE, ITEM_ONLINE, ITEM_YOUGAME, ITEM_MOD, ITEM_SETTINGS, ITEM_INFO, ITEM_UPDATE, ITEM_VERSIONS, ITEM_EXIT, ITEM_COUNT };
 
 /* the YouGame account this Wii plays as (yougame.json), read again after a sign-in */
 static int s_yg_signed_in;
@@ -327,10 +327,10 @@ static void draw_main(int focus_index, const SlippiStatus* st)
 {
     static const char* const titles[ITEM_COUNT] = {
         "Melee", "Online Play", "YouGame account", "20XX", "Settings", "Game info", "Check for updates",
-        "Exit to the Homebrew Channel",
+        "Other versions", "Exit to the Homebrew Channel",
     };
     static const char* const navs[ITEM_COUNT] = {
-        "Melee", "Online Play", "YouGame", "20XX", "Settings", "Game info", "Updates", "Exit",
+        "Melee", "Online Play", "YouGame", "20XX", "Settings", "Game info", "Updates", "Versions", "Exit",
     };
     char sub[ITEM_COUNT][120];
     char line[128];
@@ -361,6 +361,8 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     } else {
         snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION ".");
     }
+    snprintf(sub[ITEM_VERSIONS], sizeof(sub[0]),
+             "Play wize's original port or an earlier version. This launcher stays installed.");
     snprintf(sub[ITEM_EXIT], sizeof(sub[0]), "Back to the Homebrew Channel.");
 
     /* the rail */
@@ -408,6 +410,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
              : focus_item == ITEM_ONLINE                       ? "PLAY ONLINE"
              : focus_item == ITEM_YOUGAME                      ? (s_yg_signed_in ? "ACCOUNT" : "SIGN IN")
              : focus_item == ITEM_UPDATE                       ? (update_state() == UPDATE_AVAILABLE ? "INSTALL" : "CHECK")
+             : focus_item == ITEM_VERSIONS                     ? "CHOOSE"
              : focus_item == ITEM_EXIT                         ? "EXIT"
                                                                : "OPEN";
     {
@@ -1260,6 +1263,152 @@ static void help_page(void)
 
 /* Whether a main-menu item's prerequisites are met, so it is shown and can be
  * chosen. Re-checked every frame, so items appear and disappear live. */
+/* ---- other versions (owner 12-11) ---------------------------------------------------------------
+ * wize's original port and every earlier release (update.c), one started in place of this program
+ * for this run: this launcher stays installed. Auto update is off while that one runs (an earlier
+ * release of ours would install the newest over it at its start) and on again at this launcher's
+ * next start: a file of its own says so (an earlier release rewrites settings.ini with its keys) */
+static void versions_marker(char* path, int size)
+{
+    snprintf(path, size, "%s/versions_auto_update.txt", LAUNCHER_DIR);
+}
+
+static void versions_restore_auto_update(LauncherSettings* s)
+{
+    char path[96];
+    FILE* f;
+    versions_marker(path, sizeof(path));
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        return;
+    }
+    fclose(f);
+    remove(path);
+    if (!s->auto_update) {
+        s->auto_update = 1;
+        launcher_settings_save(s, LAUNCHER_SETTINGS);
+        so_log("versions: back from another version: Auto update on again");
+    }
+}
+
+static const char* s_versions_title = "";
+
+static void versions_progress(const char* what, int done, int total)
+{
+    update_screen(s_versions_title, WHITE, what, "Please wait", done, total > 0 ? total : 1);
+}
+
+static void versions_page(LauncherSettings* s)
+{
+    const UpdateVersion* list = NULL;
+    char error[128];
+    int count, focus = 0, top = 0;
+    const int visible = 7;
+    if (update_net_state() != 2) {
+        update_screen("Other versions", WHITE, "Waiting for the internet connection", "Please wait", 0, 0);
+        update_wait(10000);
+    }
+    if (update_net_state() != 2) {
+        update_outcome("Not online", RED, "Wii Settings > Internet > Connection Test, then try again.",
+                       "Press A to continue");
+        return;
+    }
+    update_screen("Other versions", WHITE, "Getting the list", "Please wait", 0, 0);
+    count = update_versions_fetch(&list, error, sizeof(error));
+    if (count <= 0) {
+        update_outcome("Could not get the list", RED, error, "Press A to continue");
+        return;
+    }
+    for (;;) {
+        unsigned int in = input_poll();
+        int x = left();
+        int pointed = pointed_row(112, 36, 32, count - top < visible ? count - top : visible, 40, 600);
+        if (in & (IN_B | IN_START)) {
+            return;
+        }
+        if (pointed >= 0) {
+            focus = top + pointed;
+        }
+        if (in & IN_UP) {
+            focus = (focus + count - 1) % count;
+        }
+        if (in & IN_DOWN) {
+            focus = (focus + 1) % count;
+        }
+        if (focus < top) {
+            top = focus;
+        }
+        if (focus >= top + visible) {
+            top = focus - visible + 1;
+        }
+        if (in & IN_A) {
+            const UpdateVersion* v = &list[focus];
+            char line[160];
+            int go = 0, had_auto = s->auto_update;
+            snprintf(line, sizeof(line), "This launcher (" MELEE_WII_VERSION ") stays installed: the next start from "
+                                         "the Homebrew Channel is this one again.");
+            update_screen(v->label, WHITE, line, "A: start it    B: back", 0, 0);
+            for (;;) {
+                unsigned int k = input_poll();
+                if (k & IN_A) {
+                    go = 1;
+                    break;
+                }
+                if (k & (IN_B | IN_START)) {
+                    break;
+                }
+                gfx_wait_frame();
+            }
+            if (!go) {
+                continue;
+            }
+            if (had_auto) {
+                char path[96];
+                FILE* f;
+                versions_marker(path, sizeof(path));
+                f = fopen(path, "wb");
+                if (f != NULL) {
+                    fputs("1\n", f);
+                    fclose(f);
+                }
+                s->auto_update = 0;
+                launcher_settings_save(s, LAUNCHER_SETTINGS);
+            }
+            s_versions_title = v->label;
+            update_run_version(v, versions_progress, error, sizeof(error)); /* (returns only when it can't) */
+            if (had_auto) {
+                char path[96];
+                versions_marker(path, sizeof(path));
+                remove(path);
+                s->auto_update = 1;
+                launcher_settings_save(s, LAUNCHER_SETTINGS);
+            }
+            update_outcome("Could not start it", RED, error, "Press A to continue");
+            continue;
+        }
+        background("Other versions");
+        text_fit(&font_small, x + 44, 84, GREY,
+                 "Starts the version you pick, this time only. This launcher stays installed.", 556, 0);
+        for (int i = top; i < count && i < top + visible; i++) {
+            int y = 112 + (i - top) * 36;
+            char ver[32];
+            if (i == focus) {
+                gfx_round_rect(x + 40, y, 560, 32, 10, GOLD, 255);
+            } else {
+                gfx_round_rect(x + 40, y, 560, 32, 10, PANEL, 235);
+            }
+            text_fit(&font_body, x + 54, y + 3, i == focus ? DARK : WHITE, list[i].label, 420, 0);
+            snprintf(ver, sizeof(ver), "%s", list[i].version);
+            gfx_text(&font_body_bold, x + 588 - gfx_text_width(&font_body_bold, ver), y + 3,
+                     i == focus ? DARK : GREEN, ver);
+        }
+        gfx_round_rect(x + 40, 400, 560, 42, 10, PANEL_LIGHT, 230);
+        text_wrapped(&font_small, x + 52, 403, 18, WHITE, list[focus].note, 536, 2);
+        footer("A: start    B: back");
+        present();
+    }
+}
+
 static int item_shown(int i, const SlippiStatus* st)
 {
     switch (i) {
@@ -1304,6 +1453,7 @@ int launcher_ui(LauncherSettings* s)
     if (s->provider == 0 && launcher_slippi_folder() < 0) {
         s->provider = 1;
     }
+    versions_restore_auto_update(s);
     s_item_count = 0;
     int skip = s->skip && s_disc_state == 0 && !b_held();
     if (skip && s->auto_update) {
@@ -1442,6 +1592,10 @@ int launcher_ui(LauncherSettings* s)
             }
             if (item == ITEM_YOUGAME) {
                 yougame_account();
+                continue;
+            }
+            if (item == ITEM_VERSIONS) {
+                versions_page(s);
                 continue;
             }
             if (item == ITEM_EXIT) {

@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <malloc.h>
 #include <string.h>
 
 #include <gccore.h>
@@ -556,6 +557,134 @@ static void before_exit(void)
         memcpy((void*) LOADER_STUB, s_loader_stub, LOADER_STUB_SIZE);
         DCFlushRange((void*) LOADER_STUB, LOADER_STUB_SIZE);
         ICInvalidateRange((void*) LOADER_STUB, LOADER_STUB_SIZE);
+    }
+}
+
+/* ---- another version's program (owner 12-11: the launcher's Versions) --------------------------
+ * A DOL (another release's apps/melee/boot.dol, read into memory) started in place of this one,
+ * this one's launcher staying installed: the system shut down as for leaving to the loader, then a
+ * small copier, put where no DOL loads (0x80003400, under the game's image), puts the DOL's
+ * sections in place, clears its bss and jumps to its entry. The loader's stub at 0x80001800 is kept,
+ * so that program's own exit goes back to the Homebrew Channel. */
+#define RUN_STUB_AT 0x80003400u
+#define RUN_STUB_SIZE 0x400u
+#define RUN_STUB_ROOM 0x800u /* the copier and its stack, up to 0x80003c00 */
+
+/* The copier: position independent (no calls, no globals; only relative branches), copied to
+ * RUN_STUB_AT and run there with interrupts off */
+__attribute__((noinline, optimize("O2", "no-tree-loop-distribute-patterns"))) static void
+run_stub(const volatile u32* dol)
+{
+    for (u32 i = 0; i < 18; i++) {
+        u32 off = dol[i], addr = dol[18 + i], size = dol[36 + i];
+        const volatile u8* src = (const volatile u8*) dol + off;
+        volatile u8* dst = (volatile u8*) addr;
+        if (size == 0) {
+            continue;
+        }
+        for (u32 k = 0; k < size; k++) {
+            dst[k] = src[k];
+        }
+        for (u32 k = 0; k < size + 32; k += 32) {
+            __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0" : : "r"(addr + k) : "memory");
+        }
+    }
+    {
+        volatile u8* bss = (volatile u8*) dol[54];
+        u32 size = dol[55];
+        for (u32 k = 0; k < size; k++) {
+            bss[k] = 0;
+        }
+        for (u32 k = 0; k < size + 32; k += 32) {
+            __asm__ volatile("dcbst 0,%0" : : "r"(dol[54] + k) : "memory");
+        }
+    }
+    __asm__ volatile("sync; isync; mtctr %0; bctr" : : "r"(dol[56]) : "memory");
+    for (;;) {
+    }
+}
+
+static int run_overlaps(u32 a, u32 alen, u32 b, u32 blen)
+{
+    return alen != 0 && blen != 0 && a < b + blen && b < a + alen;
+}
+
+static int run_mapped(u32 addr, u32 size)
+{
+    return (addr >= 0x80003100u && addr + size <= 0x81800000u) || (addr >= 0x90000000u && addr + size <= 0x93300000u);
+}
+
+/* The DOL's sections and bss against [at, at+len): 1 when any is over it */
+static int run_hits(const u32* h, u32 at, u32 len)
+{
+    for (int i = 0; i < 18; i++) {
+        if (run_overlaps(h[18 + i], h[36 + i], at, len)) {
+            return 1;
+        }
+    }
+    return run_overlaps(h[54], h[55], at, len);
+}
+
+/* Returns only when the DOL can't be started (`why` says why) */
+int melee_wii_run_dol(const u8* dol, u32 len, char* why, int why_size)
+{
+    const u32* h = (const u32*) dol;
+    u8* copy = NULL;
+    u32 level;
+    if (len < 0x100) {
+        snprintf(why, why_size, "The program file is too small");
+        return -1;
+    }
+    for (int i = 0; i < 18; i++) {
+        if (h[36 + i] != 0 && (h[i] + h[36 + i] > len || !run_mapped(h[18 + i], h[36 + i]))) {
+            snprintf(why, why_size, "The program file's section %d is not one a Wii can load", i);
+            return -1;
+        }
+    }
+    if ((h[55] != 0 && !run_mapped(h[54], h[55])) || h[56] < 0x80003100u || h[56] >= 0x81800000u ||
+        run_hits(h, RUN_STUB_AT, RUN_STUB_ROOM))
+    {
+        snprintf(why, why_size, "The program file loads where this launcher can't start it");
+        return -1;
+    }
+    /* the file where none of its sections goes */
+    if (run_hits(h, (u32) dol, len)) {
+        for (int tries = 0; tries < 4 && copy == NULL; tries++) {
+            u8* p = (u8*) memalign(32, len);
+            if (p != NULL && run_hits(h, (u32) p, len)) {
+                continue; /* (kept, so the next one lands elsewhere) */
+            }
+            copy = p;
+        }
+        if (copy == NULL) {
+            snprintf(why, why_size, "No room in memory to start it");
+            return -1;
+        }
+        memcpy(copy, dol, len);
+        dol = copy;
+    }
+    DCFlushRange((void*) dol, len);
+    WL_LOG_I("melee", "starting another version's program (%u bytes, entry %08x)", (unsigned) len,
+             (unsigned) ((const u32*) dol)[56]);
+    /* as leaving to the loader (system_wii.c wl_platform_exit), without the jump */
+    before_exit();
+    VIDEO_SetBlack(true);
+    VIDEO_Flush();
+    VIDEO_WaitVSync();
+    wl_platform_log_flush();
+    wl_platform_log_shutdown();
+    _fcloseall_r(_REENT);
+    wl_platform_fs_unmount(WL_DEVICE_SD);
+    wl_platform_fs_unmount(WL_DEVICE_USB);
+    SYS_ResetSystem(SYS_SHUTDOWN, 0, 0);
+    level = IRQ_Disable();
+    (void) level;
+    memcpy((void*) RUN_STUB_AT, (const void*) run_stub, RUN_STUB_SIZE);
+    DCFlushRange((void*) RUN_STUB_AT, RUN_STUB_SIZE);
+    ICInvalidateRange((void*) RUN_STUB_AT, RUN_STUB_SIZE);
+    /* on a stack of its own, in the copier's place too (the thread's own may be under a section) */
+    __asm__ volatile("mr 3,%0; lis 1,0x8000; ori 1,1,0x3bf0; mtctr %1; bctrl" : : "r"(dol), "r"(RUN_STUB_AT) : "r3", "memory");
+    for (;;) {
     }
 }
 

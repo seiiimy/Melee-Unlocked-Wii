@@ -28,4 +28,22 @@ void update_note_last_crash(void);
  * < 0 with `error` set. */
 int update_install(void (*progress)(const char* what, int done, int total), char* error, int error_size);
 
+/* Other versions (owner 12-11): wize's original port and every earlier release, from this site's
+ * releases/versions.json. One of them started in place of this program, this launcher staying
+ * installed (the next start from the Homebrew Channel is this one again). */
+#define UPDATE_VERSIONS_MAX 64
+typedef struct UpdateVersion {
+    char version[24];
+    char label[64];
+    char note[120];
+    char url[200];
+    unsigned char sha256[32];
+    int have_sha;
+} UpdateVersion;
+/* The list (the network up): the count, `*out` set; < 0 with `error` */
+int update_versions_fetch(const UpdateVersion** out, char* error, int error_size);
+/* Downloads that release, checks its SHA-256, and starts its boot.dol: returns only when it can't (< 0) */
+int update_run_version(const UpdateVersion* v, void (*progress)(const char* what, int done, int total), char* error,
+                       int error_size);
+
 #endif

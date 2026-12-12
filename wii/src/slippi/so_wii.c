@@ -524,7 +524,9 @@ static u32 UpdateWatchThread(void* unused)
     if (idle_for(3, 45))
         so_logsend_trigger("online session start");
     for (;;) {
-        if (!s_update[0] && idle_for(30, 600)) {
+        /* (off since 1.2.30: MtnDewBatman 12-11, his Wii froze in the menus right after this check's TLS
+         * connection; the launcher's start installs updates by itself) */
+        if (0 && !s_update[0] && idle_for(30, 600)) {
             u8* body = NULL;
             u32 len = 0;
             char error[96], tag[24];

@@ -266,7 +266,7 @@ static int local_badge(void)
         int i;
         for (i = 0; name[i]; i++)
             name[i] = name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i];
-        badge = strcmp(name, "hero88go") == 0 ? 1 : strcmp(name, "seimi") == 0 || strcmp(name, "seimy") == 0 ? 2 : 0;
+        badge = strcmp(name, "mtndewbatman") == 0 ? 4 : strcmp(name, "hero88go") == 0 ? 1 : strcmp(name, "seimi") == 0 || strcmp(name, "seimy") == 0 ? 2 : 0;
     }
     return badge;
 }
@@ -290,6 +290,8 @@ int so_wii_player_badge(int slot, int first_human)
     int online = so_exi_player_badge(slot);
     if (s_test_slot >= 0)
         return slot == s_test_slot ? s_test_look : 0;
+    if (online == -2)
+        return s_local_badge;
     if (online >= 0)
         return online;
     return first_human ? s_local_badge : 0;
@@ -306,6 +308,13 @@ const SoWiiSettings* so_wii_settings(void)
 int so_wii_early_inputs(void)
 {
     return s_settings != NULL && s_settings->online && s_settings->early_inputs;
+}
+
+/* Half VB counts polls to schedule the frame. Preserve its original phase. */
+int so_wii_fast_poll(void)
+{
+    return s_settings && s_settings->fast_poll &&
+           (s_settings->online || s_settings->lag != SO_WII_LAG_PD_HALF_VB);
 }
 
 int so_wii_rumble(void)
@@ -353,7 +362,7 @@ int so_wii_start(const SoWiiSettings* settings)
         int n = so_read_file("/slippi/test_dev_tag.txt", t, sizeof(t) - 1);
         if (n >= 3 && t[0] >= '0' && t[0] <= '3' && t[1] == ':') {
             s_test_slot = t[0] - '0';
-            s_test_look = t[2] == '2' ? 2 : 1;
+            s_test_look = t[2] == '4' ? 4 : t[2] == '2' ? 2 : 1;
             so_log("wii: test: the DEV tag (look %d) on port %d", s_test_look, s_test_slot + 1);
         }
     }

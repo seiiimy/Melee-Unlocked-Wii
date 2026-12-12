@@ -60,6 +60,19 @@ void so_socket_inject(u32 addr, u16 port, const void *data, u32 len)
 int so_socket_send(u32 addr, u16 port, const void *data, u32 len)
 {
 	struct sockaddr_in to;
+	/* Only affect the test driver's timestamped P packets. Keep negotiation
+	 * and responses intact so loss in one direction is observable. */
+	const char *profile = getenv("YG_TEST_PROFILE");
+	static unsigned seq;
+	if (profile && len == 5 && *(const u8 *)data == 'P') {
+		unsigned i = ++seq;
+		if ((!strcmp(profile, "first3") && i <= 3) ||
+		    (!strcmp(profile, "loss20") && i % 5 == 0) ||
+		    (!strcmp(profile, "burst") && i >= 20 && i < 30))
+			return (int)len;
+		if (!strcmp(profile, "jitter") && i % 4 == 0)
+			so_sleep_us(12000);
+	}
 	SoRelaySend relay = s_relay;
 	if (relay && (addr & 0xFFFF0000u) == SO_RELAY_NET) {
 		relay(addr, port, data, len);

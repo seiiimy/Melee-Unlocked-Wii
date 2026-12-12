@@ -72,6 +72,8 @@ int main() {
     CHECK(ok && id == SO_MU_MSG_BUILD && m == 'M' && u == 'U' && b == 'B' && version == 1 && port == 1 && mod_view == 0);
     for (uint8_t i = 0; i < fp_len; ++i) rd(ch);
     rd(name_len);
+    CHECK(name_len == 17 && at + name_len <= n && std::string((const char*)msg + at, name_len) == "Melee for the Wii");
+    CHECK(!so_mu_build_msg(msg, n - 1, 1, ranked ? SO_MU_RANKED_DIGEST : nullptr, SO_MU_CAPS4_CHAT));
     for (uint8_t i = 0; i < name_len; ++i) rd(ch);
     uint8_t caps = 0; rd(caps);
     std::string rules_digest;
@@ -90,7 +92,7 @@ int main() {
   std::printf("yg_mu_ext: build message, ranked rules verdict: %s\n", failures ? "FAIL" : "ok");
 
   CHECK(so_mu_badge("hero#461") == 1 && so_mu_badge("HERO#984") == 1 && so_mu_badge("SEIM#706") == 2 &&
-        so_mu_badge("HERO#462") == 0 && so_mu_badge("") == 0 && so_mu_badge(nullptr) == 0);
+        so_mu_badge("cook#284") == 4 && so_mu_badge("COOK#2841") == 0 && so_mu_badge("HERO#462") == 0 && so_mu_badge("") == 0 && so_mu_badge(nullptr) == 0);
   std::printf("yg_mu_ext_check: %s\n", failures ? "FAILED" : "ok");
   return failures ? 1 : 0;
 }

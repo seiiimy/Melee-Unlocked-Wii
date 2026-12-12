@@ -9,7 +9,8 @@ u32 so_mu_build_msg(u8 *out, u32 cap, u8 player_idx, const char *digest, u8 caps
 	u32 n = 0, i, dlen = digest ? (u32)strlen(digest) : 0;
 	if (dlen != 0 && dlen != 64)
 		return 0;
-	if (cap < 20 + dlen)
+	static const char platform[]="Melee for the Wii";
+    if (cap < 16 + sizeof(platform)-1 + dlen)
 		return 0;
 	out[n++] = SO_MU_MSG_BUILD;
 	out[n++] = 'M';
@@ -19,7 +20,7 @@ u32 so_mu_build_msg(u8 *out, u32 cap, u8 player_idx, const char *digest, u8 caps
 	out[n++] = player_idx;
 	out[n++] = 0;	/* mod view: retail */
 	out[n++] = 0;	/* fingerprint: none */
-	out[n++] = 0;	/* name: none */
+	out[n++] = sizeof(platform)-1; memcpy(out+n,platform,sizeof(platform)-1); n+=sizeof(platform)-1;
 	/* caps: no early inputs, no pre-match pings, not the Static engine, no
 	 * setup hash, no pick previews; bit 3 when the rules digest follows */
 	out[n++] = dlen ? SO_MU_CAPS_RULES_DIGEST : 0;
@@ -113,5 +114,6 @@ int so_mu_badge(const char *code)
 	c[i] = '\0';
 	if (strcmp(c, "HERO#984") == 0 || strcmp(c, "HERO#461") == 0)
 		return 1;
+	if (strcmp(c, "COOK#284") == 0) return 4;
 	return strcmp(c, "SEIM#706") == 0 ? 2 : 0;
 }

@@ -28,7 +28,7 @@ enum {
 	MSG_CHAT = 0x84,
 	MSG_GAME_PREP_STEP = 0x85,
 	MSG_SYNCED_STATE = 0x86,
-	MSG_PAD_SUGGESTION = 0x87,	/* 3.7.0: mid-frame input hints (ignored) */
+	MSG_PAD_SUGGESTION = 0x87,	/* 3.7.0: mid-frame input hints (opt-in) */
 	MSG_PLAYER_DROP = 0x88,	/* 3.7.0: what we have of a player we lost */
 };
 
@@ -387,7 +387,7 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 		s32 before = np->remote_pads[remote].head_frame;
 		added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
 		/* each new real input against the mid-frame input that predicted it */
-		if (added > 0) {
+		if (added > 0 && so_suggest_configured()) {
 			s32 f;
 			u8 pad[16];
 			for (f = before + 1; f <= np->remote_pads[remote].head_frame; f++)
@@ -673,7 +673,8 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 			np->stats.suggestions_ignored++;
 			break;
 		}
-		so_suggest_on_suggestion(remote, target, seq, r.p);
+		if (so_suggest_configured())
+			so_suggest_on_suggestion(remote, target, seq, r.p);
 		break;
 	}
 	case MSG_PLAYER_DROP:
@@ -710,7 +711,7 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 		if (len < 1 + 9 + SO_SUGGEST_PAD || b[0] != 'M' || b[1] != 'U' || b[2] != 'E' || b[3] != 1)
 			break;
 		remote = remote_from_player(b[4]);
-		if (remote >= np->remote_count || remote >= 3 || !np->remote_early[remote])
+		if (!so_suggest_configured() || remote >= np->remote_count || remote >= 3 || !np->remote_early[remote])
 			break;
 		so_suggest_on_suggestion(remote, (s32)so_get_u32(b + 5), ++np->early_seq[remote], b + 9);
 		break;
@@ -1095,13 +1096,13 @@ void so_np_poll(void)
 		if (all) {
 			np->status = SO_NP_CONNECTED;
 			if (np->mu_build && !np->mu_build_sent) {
-				u8 b[96];
+				u8 b[128];
 				u32 len = so_mu_build_msg(b, sizeof(b), np->local_idx, np->mu_ranked ? SO_MU_RANKED_DIGEST : NULL,
 					SO_MU_CAPS4_CHAT);
 				/* Early inputs: "takes early inputs" (caps, after the two empty
 				 * strings), so Melee Unlocked sends its own (0xE1) */
-				if (len > 9 && so_suggest_configured())
-					b[9] |= SO_MU_CAPS_EARLY;
+				if (len > 9 && 9u+b[8]<len && so_suggest_configured())
+                    b[9u+b[8]] |= SO_MU_CAPS_EARLY;
 				if (len) {
 					send_all(b, len);
 					flush();

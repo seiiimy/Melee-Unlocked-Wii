@@ -135,13 +135,6 @@ int so_exi_online_mode(void)
  * matchmaking named (so_mu_badge); kept as the match is answered below */
 static volatile u8 s_badge[4];
 
-int so_exi_player_badge(int slot)
-{
-	if (slot < 0 || slot > 3 || !so_client_online_game())
-		return -1;
-	return s_badge[slot];
-}
-
 int so_exi_is_online_command(u8 cmd)
 {
 	return (cmd >= CMD_ONLINE_INPUTS && cmd <= CMD_REPORT_MATCH_STATUS_UPDATE) ||
@@ -263,6 +256,13 @@ static struct {
 
 	SoExiStats stats;
 } x;
+
+int so_exi_player_badge(int slot)
+{
+	if (slot < 0 || slot > 3 || !so_client_online_game())
+		return -1;
+	return s_badge[slot] ? s_badge[slot] : (slot == x.local_idx ? -2 : 0);
+}
 
 /* wii/src/overlay.c (the Wii build with the game's own code) */
 void melee_wii_ping_text(int ms) __attribute__((weak));
@@ -432,7 +432,7 @@ static int stage_allowed(u16 stage)
  * then has one side wait a frame (this one after a longer delay, the
  * opponent after a shorter). Hence few changes: the ping is the median of
  * the last 3 s of a game's readings, a change needs it 5 ms past the
- * delay's limit (so_config_auto_delay: about 166 and 233 ms) for 3 s, and none
+ * adjustment threshold for 3 s, and none
  * comes within 10 s of the game's start or of the last.
  *
  * The offsets are the codeset's (netplay.gct, as Slippi's
@@ -497,7 +497,7 @@ static int adj_wanted(s32 frame, u8 delay)
 {
 	const SoConfig *cfg = so_client_config();
 	u32 ping = so_np_max_ping_us() / 1000;
-	int base, tier, want = 0;
+	int want = 0;
 	if (ping != 0) {
 		s_adj.ping_ms[s_adj.pings % ADJ_PINGS] = (u8)(ping > 255 ? 255 : ping);
 		s_adj.pings++;
@@ -507,11 +507,11 @@ static int adj_wanted(s32 frame, u8 delay)
 	if (frame % ADJ_EVERY != 0 || s_adj.pings < ADJ_PINGS)
 		return 0;
 	s_adj.median_ms = adj_median();
-	base = so_config_auto_delay(cfg->wifi, 0);	/* the least: the delay on a good connection */
-	tier = (int)delay - base;
-	if (tier < 2 && s_adj.median_ms > (u32)(tier <= 0 ? 50 : 100) + ADJ_MARGIN_MS)
+	/* A Wi-Fi profile is always two. Keep a 5 ms hysteresis band on
+	 * either side of the wired Auto threshold. */
+	if (!cfg->wifi && delay == 1 && s_adj.median_ms > 20 + ADJ_MARGIN_MS)
 		want = 1;
-	else if (tier > 0 && s_adj.median_ms + ADJ_MARGIN_MS < (u32)(tier == 1 ? 50 : 100))
+	else if (!cfg->wifi && delay == 2 && s_adj.median_ms + ADJ_MARGIN_MS < 20)
 		want = -1;
 	if (want == 0 || want != s_adj.want) {
 		s_adj.want = (s8)want;
@@ -538,7 +538,7 @@ static int adj_apply(s32 frame, u8 delay, int step)
 	u32 odb = so_game_word(ODB_POINTER), txb;
 	volatile u8 *o, *t;
 	int d = delay, n = d + step, i, k;
-	if (n < 1 || n > 9)
+	if (n < 1 || n > 2)
 		return 0;
 	if (!s_adj.have_last || s_adj.last_play != frame - 1 || s_adj.last_pad.frame != frame + d - 1)
 		return 0;	/* (a frame asked again, or waited for: another time) */
@@ -698,13 +698,16 @@ static void fill_remote_inputs(u8 *r, s32 frame, s32 finalized, int remotes)
 		for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
 			so_np_remote_pad(i, nums[i] - k, pads + k * PAD_FULL_SIZE);
 		so_put_u32(r + RXB_DESPAWN_FRAMES + i * 4, (u32)so_np_despawn_frame(i));
-		/* the frames past the newest: the newest again, or with Early
-		 * inputs on the player's newest mid-frame input (so_suggest.c) */
-		{
-			u8 out[SO_SUGGEST_FRAMES][SO_SUGGEST_REPORT];
-			so_suggest_fill(i, nums[i], !so_np_player_active(so_np_remote_player_idx(i)), pads, out);
-			for (k = 0; k < ROLLBACK_MAX_FRAMES && k < SO_SUGGEST_FRAMES; k++)
-				memcpy(predicted + k * PAD_FULL_SIZE, out[k], PAD_FULL_SIZE);
+		/* Slippi's ordinary hold-last prediction requires no suggestion
+		 * mutex, temporary buffer, or extra peer lookup. */
+		if (!so_suggest_configured()) {
+			for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
+				memcpy(predicted + k * PAD_FULL_SIZE, pads, PAD_FULL_SIZE);
+		} else {
+			_Static_assert(SO_SUGGEST_FRAMES == ROLLBACK_MAX_FRAMES &&
+			               SO_SUGGEST_REPORT == PAD_FULL_SIZE, "prediction report dimensions");
+			so_suggest_fill(i, nums[i], !so_np_player_active(so_np_remote_player_idx(i)), pads,
+				(u8 (*)[SO_SUGGEST_REPORT])predicted);
 		}
 	}
 	/* random bits for our next pad: opponents see them, so not so_random's */
@@ -866,7 +869,7 @@ static void on_online_inputs(const u8 *p)
 	s32 log_head = frame, log_offset = 0;
 	u32 log_ping = 0;
 
-	u64 t_in = so_time_us(), t_lock;
+	u64 t_in = so_time_us(), t_lock, t_lock_start;
 	x.stats.b0_polls++;
 	if (x.game.last_poll_us && frame > 1) {
 		u32 gap = (u32)(t_in - x.game.last_poll_us);
@@ -938,8 +941,10 @@ static void on_online_inputs(const u8 *p)
 	}
 	x.last_frame = frame;
 
+	/* Exclude setup and the previous game's report from lock contention. */
+	t_lock_start = so_time_us();
 	so_client_lock();
-	t_lock = so_time_us() - t_in;
+	t_lock = so_time_us() - t_lock_start;
 	if (t_lock > x.game.max_lock_us)
 		x.game.max_lock_us = (u32)t_lock;
 	/* L+R+A+Start in Party: we leave, which the others take as a drop */
@@ -1487,9 +1492,9 @@ static void on_get_match_state(void)
 		for (i = 0; i < 4 && i < m->player_count; i++) {
 			/* the developers' DEV tag (Melee Unlocked's h_player_badge): by the
 			 * connect code matchmaking named, never a display name */
-			if (so_mu_badge(m->players[i].connect_code)) {
+			if (s_badge[i]) {
 				char tagged[48];
-				so_snprintf(tagged, sizeof(tagged), "DEV %s", m->players[i].display_name);
+				so_snprintf(tagged, sizeof(tagged), "%s %s", s_badge[i] == 4 ? "GOAT" : "DEV", m->players[i].display_name);
 				so_game_string(tagged, 15, r + 0x02E + i * 31);
 			} else {
 				so_game_string(m->players[i].display_name, 15, r + 0x02E + i * 31);

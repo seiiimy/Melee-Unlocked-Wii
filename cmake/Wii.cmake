@@ -435,3 +435,10 @@ add_dependencies(melee melee_layout)
 target_link_options(melee PRIVATE "-specs=${_melee_specs}")
 set_property(TARGET melee APPEND PROPERTY LINK_DEPENDS "${_melee_layout}")
 ogc_create_dol(melee)
+if(MELEE_ORIG_CODE)
+    set(_loader_image "${_melee_root}/wii/tools/loader_image.py")
+    set_property(TARGET melee APPEND PROPERTY LINK_DEPENDS "${_loader_image}")
+    add_custom_command(TARGET melee POST_BUILD
+        COMMAND Python3::Interpreter "${_loader_image}" "${CMAKE_BINARY_DIR}/melee.dol"
+        VERBATIM)
+endif()

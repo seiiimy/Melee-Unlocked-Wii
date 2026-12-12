@@ -519,8 +519,8 @@ static void* io_thread(void* arg)
         {
             /* (slippi/so_rollback.c: a load keeps what landed after its target) */
             void so_rollback_note_landed(u32 addr, u32 len) __attribute__((weak));
-            if (so_rollback_note_landed != NULL) {
-                so_rollback_note_landed((u32) block->addr, block->length);
+            if (r == WL_OK && length && so_rollback_note_landed != NULL) {
+                so_rollback_note_landed((u32) block->addr, length);
             }
         }
 

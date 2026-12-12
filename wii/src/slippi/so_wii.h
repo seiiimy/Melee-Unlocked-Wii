@@ -27,6 +27,7 @@ typedef struct SoWiiSettings {
     int diagnostics;    /* a record of each online game's timing (so_gamelog.c) */
     char nickname[32];  /* how Slippi Launcher lists the Wii */
     int provider;       /* online matchmaking: 0 Slippi, 1 YouGame (so_yg.h) */
+    int fast_poll;      /* optional 2 ms GC sampling, independent of prediction */
     int early_inputs;   /* the opponents' mid-frame inputs in predictions (so_suggest.c) */
     int net_overlay;    /* the network panel over online games (wii/src/hud.c) */
     int dev_tag;        /* the developers' DEV tag over their player (hud.c) */

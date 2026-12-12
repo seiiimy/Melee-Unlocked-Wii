@@ -17,7 +17,7 @@ static const struct {
     K(mode),     K(skip),     K(controller_fix), K(pal),    K(mods),
     K(stages),   K(gameplay), K(screen),         K(safety), K(cheats),
     K(replays),  K(console),  K(xx_menu),       K(diagnostics),
-    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), { "net_overlay2", offsetof(LauncherSettings, net_overlay) }, K(auto_update), K(dev_tag), K(css_code),
+    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), K(fast_poll), { "net_overlay2", offsetof(LauncherSettings, net_overlay) }, K(auto_update), K(dev_tag), K(css_code),
 #undef K
 };
 
@@ -66,6 +66,7 @@ int launcher_settings_load(LauncherSettings* s, const char* path)
     s->mode = clamp(s->mode, LAUNCH_MELEE, LAUNCH_MOD);
     s->controller_fix = clamp(s->controller_fix, 0, 2);
     s->lag_reduction = clamp(s->lag_reduction, 0, 2);
+    s->fast_poll = s->fast_poll != 0;
     s->early_inputs = s->early_inputs != 0;
     s->net_overlay = s->net_overlay != 0;
     s->auto_update = s->auto_update != 0;

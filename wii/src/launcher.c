@@ -218,6 +218,7 @@ void melee_wii_launch(void)
     snprintf(so.root, sizeof(so.root), "%s", LAUNCHER_SLIPPI);
     so.controller_fix = s.controller_fix;
     so.lag = s.lag_reduction;
+    so.fast_poll = s.fast_poll;
     so.early_inputs = s.early_inputs;
     so.net_overlay = s.net_overlay;
     so.dev_tag = s.dev_tag;

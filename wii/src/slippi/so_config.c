@@ -45,7 +45,7 @@ void so_config_apply_link(SoConfig *config, int detected)
 	config->wifi = link == SO_CONNECTION_WIFI;
 	/* The input delay goes with the connection and the opponent's ping,
 	 * unless it is manual (so_client_match_delay):
-	 * until there is an opponent, the least it can be */
+	 * until there is a measured round trip, use two frames */
 	config->delay = config->delay_override ? config->delay_override : so_config_auto_delay(config->wifi, 0);
 	if (config->net_io == SO_NET_IO_AUTO)
 		config->net_io = config->wifi ? SO_NET_IO_POLL : SO_NET_IO_THREADS;
@@ -55,18 +55,11 @@ void so_config_apply_link(SoConfig *config, int detected)
 		config->ack_delay_us = config->wifi ? SO_WIFI_ACK_DELAY_US : 0;
 }
 
-/* Auto delay, as Melee Unlocked's chosen_delay (owner 12-11: follow it): the
- * round trip's quarter in frames (each side's input has half the trip to
- * cover, and rollback takes the rest), 1 to 4 frames; on Wi-Fi one more (a
- * Wii's Wi-Fi is far less steady than a PC's link). A 0 ping (none measured
- * yet) is the least. */
+/* Keep Auto fixed for the match. Unknown RTT and wireless links use two
+ * frames. Early input predictions are never required for this choice. */
 u8 so_config_auto_delay(int wifi, u32 ping_ms)
 {
-	u32 frames = (ping_ms * 1000 + 33366) / 66732;	/* round(ping / 4 / 16.683) */
-	/* 1 frame up to a 20 ms ping, measured 12-11 (Wii vs Melee Unlocked in Dolphin): 1 frame at a 4 ms
-	 * ping had no rollbacks, at 26 ms 1.6% of frames rolled back where 2 frames had none */
-	u8 delay = ping_ms > 0 && ping_ms <= 20 ? 1 : frames < 2 ? 2 : frames > 4 ? 4 : (u8)frames;
-	return wifi ? delay + 1 : delay;
+	return !wifi && ping_ms > 0 && ping_ms <= 20 ? 1 : 2;
 }
 
 /* One of `names` (index = value); "auto" is 0 in every list. */

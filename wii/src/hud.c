@@ -73,7 +73,7 @@ typedef struct Sprite {
 
 /* (each picture's memory taken the first time it is needed, in the game's
  * thread: MEM2 is short on a real Wii, Seimy 12-11) */
-static u8* s_badge_pix[4];
+static u8 s_badge_pix[4][BADGE_W * BADGE_H * 4] __attribute__((aligned(32)));
 static Sprite s_badge[4];
 static u8* s_panel_pix;
 static Sprite s_panel;
@@ -89,7 +89,7 @@ static volatile u32 s_css_until;
 
 static int in_mem1(u32 a)
 {
-    return a >= 0x80000000u && a < 0x81800000u;
+    return !(a & 3u) && a >= 0x80000000u && a <= 0x817fffd4u;
 }
 
 /* ---- colours ------------------------------------------------------------ */
@@ -281,8 +281,23 @@ static float seg_dist2(float x, float y, float ax, float ay, float bx, float by)
 }
 
 /* 1 inside the letter (Melee Unlocked's dev_at), at a point in letter units (-6..6, y down) */
+/* GOAT in the same coordinate space as the DEV glyphs. */
+static int extra_at(int n, float x, float y)
+{
+    static const u8 mask[4][7] = {
+        {14,17,16,23,17,17,14}, {14,17,17,17,17,17,14},
+        {14,17,17,31,17,17,17}, {31,4,4,4,4,4,4}
+    };
+    if ((unsigned)n >= 4 || x < -4 || x >= 4 || y < -5.25f || y >= 5.25f)
+        return 0;
+    unsigned row = (unsigned)((y + 5.25f) / 1.5f);
+    unsigned col = (unsigned)((x + 4.0f) / 1.6f);
+    return row < 7 && col < 5 && (mask[n][row] & (16u >> col));
+}
+
 static int dev_at(int letter, float x, float y)
 {
+    if(letter>=3)return extra_at(letter-3,x,y);
     if (letter == 0) {
         return (in_box(x, y, -4.2f, -5.2f, 4.2f, 5.2f, 3.6f) || in_box(x, y, -4.2f, -5.2f, 0.0f, 5.2f, 0.0f)) &&
                !(in_box(x, y, -1.9f, -3.0f, 2.0f, 3.0f, 1.6f) || in_box(x, y, -1.9f, -3.0f, 0.0f, 3.0f, 0.0f));
@@ -377,24 +392,46 @@ static void badge_make(int slot, float x, float y, int style)
 {
     static const u32 base[8] = { 0x7B4FD0, 0xA855FF, 0xFF5FD2, 0x5BC0FF, 0xA855FF, 0x7B4FD0, 0xA855FF, 0x7B4FD0 };
     static const u32 hers[8] = { 0x8B5CF6, 0xA855FF, 0xD27BFF, 0xFF8FD0, 0xD27BFF, 0xA855FF, 0x8B5CF6, 0x8B5CF6 };
-    const u32* cols = style == 2 ? hers : base;
-    const float t = (float) s_dev_frame / 60.0f, k = 1.5f;
+    static const unsigned gold[8] = { 0x7B4FD0, 0xA17BFF, 0xFF5FD2, 0xFFC371, 0xFFE08A, 0xA17BFF, 0x7B4FD0, 0x7B4FD0 };
+    static const unsigned soft[8] = { 0xF07C86, 0xFFCE8C, 0xF5F38E, 0x83E8B4, 0x7FCBFF, 0xB497FF, 0xFF7FDB, 0xF07C86 };
+
+    static const u32 rainbow[8]={0xff4040,0xffac31,0xffef50,0x50ff82,0x3dd8ff,0x8777ff,0xff66e0,0xff4040};
+    u32 animated[8];
+    const float t = (float)s_dev_frame / 60.0f;
+    const int letters=style == 4 ? 4 : 3;
+    if(style==1){
+        u32 *cols=animated;
+        int i;
+        const unsigned win = (unsigned) (t / 45.0f);
+        unsigned long long hsh = (unsigned long long) win * 0x9E3779B97F4A7C15ull;
+        const float in_win = t - (float) win * 45.0f;
+        const unsigned* alt;
+        float k = 0.0f;
+        hsh ^= hsh >> 29; hsh *= 0xBF58476D1CE4E5B9ull; hsh ^= hsh >> 32;
+        alt = hsh % 3 == 0 ? gold : hsh % 3 == 1 ? soft : base;
+        if (hsh % 4 != 3 && in_win >= 37.0f)
+            k = in_win < 38.5f ? (in_win - 37.0f) / 1.5f : in_win > 43.5f ? (45.0f - in_win) / 1.5f : 1.0f;
+        for (i = 0; i < 8; i++) cols[i] = mix(base[i], alt[i], k);
+
+    }
+    const u32 *cols=style==1?animated:style==2?hers:rainbow;
+    const float k=1.0f;
+
     const float side = 24.0f / 3.0f * 1.08f * 0.78f * k;
-    const float h = side * 1.18f, lead = style == 2 || s_gear_on ? h * 0.72f : 0.0f, pad = h * 0.22f;
-    const float w = lead + 3.0f * side * 0.86f + pad * 2.0f;
+    const float h = side * 1.18f, lead = style == 2 || (style == 1 && s_gear_on) ? h * 0.72f : 0.0f, pad = h * 0.22f;
+    const float w = lead + letters * side * 0.86f + pad * 2.0f;
     const float sx = (float) s_fbw / 640.0f, sy = (float) s_fbh / 480.0f;
     const float left_px = x * sx - w * 0.5f, cy_px = (y - 28.0f) * sy;
-    u8* pix;
-    if (s_badge_pix[slot] == NULL && (s_badge_pix[slot] = (u8*) memalign(32, BADGE_W * BADGE_H * 4)) == NULL) {
+    if ((unsigned)slot >= 4 || (style != 1 && style != 2 && style != 4) ||
+        !(x >= -80 && x <= 720 && y >= -80 && y <= 560))
         return;
-    }
-    pix = s_badge_pix[slot];
+    u8* pix = s_badge_pix[slot];
     Sprite* sp = &s_badge[slot];
     const float ox = floorf(left_px) - 2.0f, oy = floorf(cy_px) - (float) (BADGE_H / 2);
     memset(pix, 0, BADGE_W * BADGE_H * 4);
     /* (in the picture: from its corner) */
     const float l = left_px - ox, cy = cy_px - oy;
-    for (int pass = 0; pass < 2; pass++) {
+    for (int pass = style<=2?1:0; pass < 2; pass++) {
         /* a dark shadow down and right first, as the tags' own letters have */
         const float d = pass == 0 ? 1.0f : 0.0f;
         const int alpha = pass == 0 ? 150 : 255;
@@ -407,14 +444,14 @@ static void badge_make(int slot, float x, float y, int style)
                                             : 1.0f;
             shape(pix, BADGE_W, BADGE_H, l + h * 0.48f + d, cy + d, h * 0.42f * beat * 0.95f, 0.0f, 0, heart_at,
                   pass == 0 ? 0x1B1424 : 0xFF8FD0, alpha);
-        } else if (s_gear_on) {
+        } else if (style==1 && s_gear_on) {
             shape(pix, BADGE_W, BADGE_H, l + h * 0.48f + d, cy + d, h * 0.39f, t / 2.4f * 6.2831853f, 0, gear_at,
                   pass == 0 ? 0x1B1424 : band_at(cols, 0.05f - t / 4.0f), alpha);
         }
-        for (int letter = 0; letter < 3; letter++) {
+        for (int letter = 0; letter < letters; letter++) {
             const float at = lead + pad + side * 0.43f + (float) letter * side * 0.86f;
             const u32 c = band_at(cols, at / w * 0.5f - t / (style == 2 ? 5.0f : 4.0f));
-            shape(pix, BADGE_W, BADGE_H, l + at + d, cy + d, side * 0.5f, 0.0f, letter, NULL,
+            shape(pix, BADGE_W, BADGE_H, l + at + d, cy + d, side * 0.5f, 0.0f, letter + (style == 4 ? 3 : 0), NULL,
                   pass == 0 ? 0x1B1424 : c, alpha);
         }
     }
@@ -437,7 +474,9 @@ static void hide_letters(int slot)
         return;
     }
     *(u32*) (mesh + 0x14) |= 1;
-    for (part = *(u32*) (part + 0x4); in_mem1(part); part = *(u32*) (part + 0x4)) {
+    /* Never follow a cyclic list indefinitely in the per-frame hook. */
+    unsigned remaining = 16;
+    for (part = *(u32*) (part + 0x4); in_mem1(part) && remaining; part = *(u32*) (part + 0x4), --remaining) {
         *(u32*) (part + 0x14) |= 1;
     }
 }

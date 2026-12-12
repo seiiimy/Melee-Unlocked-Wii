@@ -313,13 +313,15 @@ static u32 classic_ports(PADStatus* status)
 
 /* ---- Early inputs ---------------------------------------------------------
  * With the launcher's Early inputs on, online: the controllers are read at
- * each of the game's polls (two a frame, every 11 ms), right as the poll
+ * each poll (2 ms requested), right as the poll
  * completes, and the game's own read takes that result, so both see the same
  * data and nothing is read twice. The local player's newest state goes to
  * slippi/so_suggest.c, which keeps a change that can start an action for the
  * network thread to send as 3.7.0's input suggestion (mid-frame, half a frame
  * before the game would send it). Off: nothing here runs. */
 int so_wii_early_inputs(void) __attribute__((weak));
+int so_wii_fast_poll(void) __attribute__((weak));
+static int s_fast_poll;
 void so_suggest_poll_pad(const unsigned char* pad) __attribute__((weak));
 #define EARLY_POLL_MS 2 /* Early inputs: a press seen within 2 ms, not up to 11 */
 static int s_early_on;
@@ -352,6 +354,11 @@ static u32 read_pads(PADStatus* status)
 {
     if (!s_early_checked) {
         s_early_checked = 1;
+        s_fast_poll = so_wii_fast_poll != NULL && so_wii_fast_poll();
+        if (s_fast_poll) {
+            SI_SetSamplingRate(EARLY_POLL_MS);
+            OSReport("pad: Fast polling requested (%d ms)\n", EARLY_POLL_MS);
+        }
         if (so_wii_early_inputs != NULL && so_wii_early_inputs()) {
             s_early_on = SIRegisterPollingHandler((__OSInterruptHandler) early_poll);
             if (s_early_on) {
@@ -442,7 +449,7 @@ void PADControlMotor(s32 chan, u32 command)
  * one. */
 void PADSetSamplingRate(unsigned long msec)
 {
-    if (s_early_on && msec > EARLY_POLL_MS) {
+    if ((s_early_on || s_fast_poll) && msec > EARLY_POLL_MS) {
         msec = EARLY_POLL_MS;
     }
     SI_SetSamplingRate(msec);

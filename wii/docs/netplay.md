@@ -160,15 +160,20 @@ connection and the round trip to them (`so_config_auto_delay`):
 
 | Round trip | Wired | Wi-Fi |
 |---|---|---|
-| up to 50 ms | 2 frames | 3 |
-| up to 100 ms | 3 | 4 |
-| over | 4 | 5 |
+| 1 to 20 ms | 1 frame | 2 frames |
+| Above 20 ms or unknown | 2 frames | 2 frames |
+
+**Fast polling** requests 2 ms GameCube controller polls independently of network
+prediction. It defaults to off and leaves offline PD + half VB timing alone.
+**Early inputs** is a separate online option, also off by default. It enables
+fast polling and exchanges provisional controller reports. A real input that
+differs can still trigger rollback.
 
 - The round trip is the median of ENet's newest 16 readings since connecting (a ping every 500 ms
   on the character select screen). With no reading yet, 75 ms is assumed.
 - The game takes the delay as the match starts. The log's `game: delay ...` line and the
   Diagnostics record say what was measured and chosen.
-- The launcher's **Delay frames** set to **Manual** (`input_delay=manual` in `config.ini`) fixes
+- Selecting a number under **Delay frames** or setting `input_delay=manual` fixes
   it instead, at what the character select screen's delay setting says: 1 to 9, 2 until it is
   changed, kept in `delay.txt` (`so_client_step_delay`). With Auto the setting is not shown.
 - The character select screen shows the connection (LAN or WiFi) where the boot codes have the
@@ -176,7 +181,7 @@ connection and the round trip to them (`so_config_auto_delay`):
   the launcher's setting only: `so_wii.c`, `apply_online_boot`). A game shows the ping in the
   corner where Slippi showed the delay.
 
-**`delay_adjust=1`** in `config.ini` (off without it; only with Auto) lets the delay follow the
+**`delay_adjust=1`** in `config.ini` (off without it; only with Auto) lets the wired delay follow the
 ping during a game, up or down a frame at a time: when the median ping of the last 3 s has been
 5 ms past the delay's limit for 3 s, and not within 10 s of the start or of the last change. Slippi
 fixes the delay for a game, so a change rewrites the game's ring of delayed pads and what the

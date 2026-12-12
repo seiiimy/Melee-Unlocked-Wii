@@ -99,7 +99,7 @@ Kept in `/apps/melee/settings.ini`, on the drive Melee was started from.
 | Setting | Choices (default first) | |
 |---|---|---|
 | Rumble | On, Off | Online |
-| Delay frames | Auto, Manual | Online: see [the input delay](#the-input-delay) |
+| Delay frames | Auto, 1 to 4 | Online: see [the input delay](#the-input-delay) |
 | Controller fix | Off, UCF 0.84, UCF 0.84 (stealth) | Offline |
 | Lag reduction | Off, PD, PD + half VB | Offline: Slippi's lag reduction codes, as in Slippi Nintendont. PD reads the controllers once a frame at the same point; PD + half VB also starts each frame half a frame later, so it is shown sooner after its inputs. Slippi Online has its own (Polling Drift Fix + VB) |
 | PAL balance | Off, On | Offline |
@@ -168,11 +168,16 @@ from the connection and the ping, as the match starts:
 
 | Ping | Wired | Wi-Fi |
 |---|---|---|
-| up to 50 ms | 2 frames | 3 |
-| up to 100 ms | 3 | 4 |
-| over | 4 | 5 |
+| 1 to 20 ms | 1 frame | 2 frames |
+| Above 20 ms or unknown | 2 frames | 2 frames |
 
-**Delay frames** set to **Manual** in Settings puts a delay setting on the online character
+**Fast polling** requests 2 ms GameCube controller polls independently of network
+prediction. It defaults to off and leaves offline PD + half VB timing alone.
+**Early inputs** is a separate online option, also off by default. It enables
+fast polling and exchanges provisional controller reports. A real input that
+differs can still trigger rollback.
+
+Selecting a number under **Delay frames** puts a delay setting on the online character
 select screen instead, below the connection (LAN or WiFi): 1 to 9 frames with its - and +,
 starting at 2 and kept from then on. More settings, by hand, in
 `/apps/melee/slippi/config.ini`: [docs/netplay.md](docs/netplay.md#configini).

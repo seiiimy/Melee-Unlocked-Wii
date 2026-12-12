@@ -156,9 +156,7 @@ void so_config_defaults(SoConfig *config);
  * connection gets the wired profile. */
 void so_config_apply_link(SoConfig *config, int detected);
 
-/* The input delay that goes with a connection and a round trip to the
- * opponent: on Wi-Fi 3 frames up to 50 ms, 4 up to 100 and 5 over; wired,
- * one fewer each. */
+/* Measured wired RTT up to 20 ms: one frame. Otherwise two. */
 u8 so_config_auto_delay(int wifi, u32 ping_ms);
 /* Applies config.ini text; unknown keys and bad values are logged and
  * skipped. Comment lines start with '#' or ';' (connect codes contain '#',

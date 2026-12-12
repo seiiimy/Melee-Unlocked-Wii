@@ -492,7 +492,9 @@ static void hash_check(void)
         sum_cpu += hash_at(data + k * BUF_SIZE, BUF_SIZE, 1);
     }
     cpu_us = (u32) (so_time_us() - t);
-    if (melee_wii_window_begin()) {
+    /* (MtnDewBatman 12-11: his Wii locked up, log writer and all, right as a match started, where this
+     * test and the copies' test drive the locked cache and its DMA with interrupts off: the CPU only) */
+    if (0 && melee_wii_window_begin()) {
         const void* at[WINDOW_AHEAD + 1];
         t = so_time_us();
         for (u32 k = 0; k < n + WINDOW_AHEAD; k++) {

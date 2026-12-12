@@ -293,6 +293,14 @@ void melee_wii_copy_check(void* dst, const void* src, u32 len)
     }
     s_ahead_save = aheads[best_save];
     s_ahead_load = aheads[best_load];
+    /* (MtnDewBatman 12-11: a Wii that locked up at every match's start, where this drives the locked
+     * cache's DMA with interrupts off): the CPU's copies only, the DMA never tried */
+    IRQ_Restore(level);
+    WL_LOG_I("copy", "%u KB into MEM2: CPU %u us (lines asked for %u ahead); out of MEM2: CPU %u us (%u ahead); "
+             "savestates and loads by the CPU (the DMA is not used)",
+             (unsigned) (len / 1024), (unsigned) save_us[best_save], (unsigned) s_ahead_save,
+             (unsigned) load_us[best_load], (unsigned) s_ahead_load);
+    return;
     /* the DMA: into the scratch (cleared first, to see it arrive), then back */
     memset(dst, 0x5A, len);
     DCFlushRange(dst, len);

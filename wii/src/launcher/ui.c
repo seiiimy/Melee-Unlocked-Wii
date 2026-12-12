@@ -1306,6 +1306,18 @@ int launcher_ui(LauncherSettings* s)
     }
     s_item_count = 0;
     int skip = s->skip && s_disc_state == 0 && !b_held();
+    if (skip && s->auto_update) {
+        /* (MtnDewBatman 12-11: with Skip on, the menu never showed, so Auto update never ran and his Wii
+         * stayed on an old version) the start's check, a few seconds; a newer release shows the menu,
+         * which installs it */
+        for (int waited = 0; update_state() == UPDATE_CHECKING && waited < 4000; waited += 50) {
+            so_sleep_us(50000);
+        }
+        if (update_state() == UPDATE_AVAILABLE) {
+            so_log("update: %s is out: the menu, to install it", update_version());
+            skip = 0;
+        }
+    }
     if (skip && s->mode == LAUNCH_MOD) {
         if (s_mod_count > 0 && strcmp(s_mods[s_mod_pick].path, s->mod_path) == 0) {
             return -1; /* the same mod, as last time */

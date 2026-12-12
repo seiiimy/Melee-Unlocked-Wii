@@ -92,7 +92,13 @@ static u32 SendThread(void *unused)
 	}
 	/* TLS first (a network that blocks or rewrites plain HTTP still lets it
 	 * through), plain HTTP when TLS fails */
-	how = post(addr, 1, head, len) == 0 ? 1 : post(addr, 0, head, len) == 0 ? 2 : 0;
+	/* three tries, a pause between (owner 12-11: logs more reliably; a Wi-Fi Wii's first try can fail) */
+	how = 0;
+	for (int attempt = 0; attempt < 3 && how == 0; attempt++) {
+		if (attempt)
+			so_sleep_us(2000000);
+		how = post(addr, 1, head, len) == 0 ? 1 : post(addr, 0, head, len) == 0 ? 2 : 0;
+	}
 	so_log("logsend: %u bytes of log %s", (unsigned)len, how == 1 ? "sent (TLS)" : how == 2 ? "sent (plain)" : "NOT sent");
 	s_busy = 0;
 	return 0;

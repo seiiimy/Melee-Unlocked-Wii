@@ -293,7 +293,32 @@ static void url(char *out, int size, const char *path)
 
 /* ---- sign-in ------------------------------------------------------------ */
 
+static void write_session(void);
+static volatile int s_save_pending;
+
+/* The sign-in, kept on the card. In the launcher's sign-in (signin_only) not
+ * from this thread: Seimy 12-11, the card's write from it never returned and
+ * the sign-in stayed on "Connecting" after YouGame had answered (as its read
+ * did, 1.2.9). The launcher's thread writes it (so_ygws_flush_session). */
 static void save_session(void)
+{
+	if (s_p.signin_only) {
+		s_save_pending = 1;
+		return;
+	}
+	write_session();
+}
+
+int so_ygws_flush_session(void)
+{
+	if (!s_save_pending)
+		return 0;
+	s_save_pending = 0;
+	write_session();
+	return 1;
+}
+
+static void write_session(void)
 {
 	static char text[1536];
 	SoJsonWriter w;

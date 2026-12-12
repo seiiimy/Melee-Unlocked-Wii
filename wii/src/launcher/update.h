@@ -18,6 +18,8 @@ const char* update_error(void);
 /* Before the game starts: waits up to `ms` for the check to finish, so it
  * is not bringing the network up when the online client does */
 void update_wait(int ms);
+/* The start's network (the check brings it up): 0 not asked, 1 coming up, 2 up, -1 failed */
+int update_net_state(void);
 
 /* Downloads the release, checks it, and writes its files over this card's
  * (the player's settings, saves and account are not in it). Returns 0, or

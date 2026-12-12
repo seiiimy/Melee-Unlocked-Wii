@@ -39,6 +39,13 @@ const char* melee_wii_drive_root(void);
 #endif
 
 static volatile int s_state = UPDATE_IDLE;
+/* the start's network: 0 not asked, 1 coming up (net_init), 2 up, -1 failed */
+static volatile int s_net;
+
+int update_net_state(void)
+{
+    return s_net;
+}
 static char s_version[40], s_error[96];
 static char s_zip_url[512];
 static u8 s_sha256[32];
@@ -120,14 +127,17 @@ static u32 CheckThread(void* unused)
     (void) unused;
     s_state = UPDATE_CHECKING;
     so_log("update: bringing the network up");
+    s_net = 1;
     for (int tries = 0;; tries++) {
         u32 t = so_time_ms();
         s32 res = net_init();
         so_log("update: net_init %d after %u ms", (int) res, (unsigned) (so_time_ms() - t));
         if (res >= 0) {
+            s_net = 2;
             break;
         }
         if (tries >= 2) {
+            s_net = -1;
             failed("No internet connection");
             return 0;
         }

@@ -70,6 +70,8 @@ void so_ygws_error(char *out, int size);
 void so_ygws_signin_text(char *out, int size);
 /* The sign-in's link with the code in it (empty when YouGame gave none) */
 void so_ygws_signin_link(char *out, int size);
+/* The launcher's thread: writes the sign-in the session kept for it (1 when it did) */
+int so_ygws_flush_session(void);
 /* The room relay, when the punch found no way (yougame_link.cpp
  * own_udp_relay, yougame_room_relay.h): every seat says mu-relay-ok and
  * waits 5 s for the others; then the match's datagrams ride the room as

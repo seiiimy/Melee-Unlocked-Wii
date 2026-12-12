@@ -20,6 +20,7 @@
 #include "bailey.h"
 #include "qr.h"
 #include "mu_mark_art.h"
+#include "bailey_rail_art.h"
 #include "../slippi/so_ygws.h"
 #include "input.h"
 #include "md5.h"
@@ -336,9 +337,14 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         }
     }
     /* Bailey, at the rail's foot as in Melee Unlocked's */
-    if (NAV_Y + s_item_count * NAV_PITCH + BAILEY_INTRO_SIZE <= gfx_height() - 6) {
-        gfx_image(bailey_intro_art(), BAILEY_INTRO_SIZE, BAILEY_INTRO_SIZE, x + (RAIL_W - BAILEY_INTRO_SIZE) / 2,
-                  gfx_height() - BAILEY_INTRO_SIZE - 10, 1);
+    {
+        /* (owner 12-11: "the original Bailey", Melee Unlocked's rail picture) */
+        const int room = gfx_height() - 4 - (NAV_Y + s_item_count * NAV_PITCH);
+        if (room >= 92) {
+            gfx_image(BAILEY_RAIL_92, 92, 92, x + (RAIL_W - 92) / 2, gfx_height() - 92 - 4, 1);
+        } else if (room >= 60) {
+            gfx_image(BAILEY_RAIL_60, 60, 60, x + (RAIL_W - 60) / 2, gfx_height() - 60 - 4, 1);
+        }
     }
 
     /* the page: the chosen entry */

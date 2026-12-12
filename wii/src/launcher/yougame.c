@@ -35,10 +35,21 @@ static u32 SigninThread(void* unused)
 {
     SoYgwsParams p;
     (void) unused;
-    so_log("yg: sign-in: waiting for the start's update check");
-    update_wait(20000); /* (the start's update check brings the network up: never two net_init at once) */
-    so_log("yg: sign-in: bringing the network up");
-    for (int tries = 0;; tries++) {
+    /* The start's update check brings the network up. Never a second net_init beside it (MtnDewBatman
+     * 12-11: a Wii whose network did not come up waited on two of them, silently, for good): wait for
+     * that one, and say so when it does not come up. */
+    so_log("yg: sign-in: waiting for the Wii's network (the start's update check brings it up)");
+    for (int waited = 0; update_net_state() == 1 && waited < 45000; waited += 100) {
+        so_sleep_us(100000);
+    }
+    if (update_net_state() == 1) {
+        so_log("yg: sign-in: the Wii's network did not come up in 45 s");
+        strcpy(s_error, "Your Wii isn't online. Run the Connection Test in Wii Settings > Internet.");
+        s_state = YG_FAILED;
+        return 0;
+    }
+    so_log("yg: sign-in: bringing the network up (the start's: %d)", update_net_state());
+    for (int tries = 0; update_net_state() != 2; tries++) {
         if (net_init() >= 0) {
             break;
         }
@@ -84,6 +95,9 @@ int yg_signin_poll(char* text, int size)
             so_ygws_signin_text(text, size);
             return YG_CODE;
         case SO_YGWS_SIGNED_IN:
+            /* the sign-in onto the card, from this thread (so_ygws.c save_session) */
+            so_ygws_flush_session();
+            so_log("yg: sign-in: saved");
             s_state = YG_DONE;
             break;
         case SO_YGWS_FAILED:

@@ -377,6 +377,10 @@ static u8* copy_of(const Seg* g, u32 b)
 #define HASH_A(w) (a = HASH_ROTL(a ^ (w), 15) * HASH_K0)
 #define HASH_B(w) (b = HASH_ROTL(b ^ (w), 13) * HASH_K1)
 #define HASH_MIX() (a += HASH_ROTL(b, 7), b ^= a)
+#define HASH_K2 0x5D39u
+#define HASH_K3 0x4E6Bu
+#define HASH_C(w) (c = HASH_ROTL(c ^ (w), 11) * HASH_K2)
+#define HASH_D(w) (d = HASH_ROTL(d ^ (w), 9) * HASH_K3)
 
 static u64 hash_at(const u8* at, u32 len, int ahead)
 {
@@ -384,21 +388,28 @@ static u64 hash_at(const u8* at, u32 len, int ahead)
     u32 n = len >> 2, i = 0;
     u32 a = 0x811C9DC5u, b = 0x01000193u ^ len;
     if ((((u32) at | len) & 31) == 0) {
+        /* (1.2.32, owner 12-11: a steady 60 on a console) four lanes, so the 750's multiplies overlap
+         * instead of waiting on each other, and lines asked for 8 ahead (256 bytes) instead of 2: a
+         * console hashed some 250 MB/s, a savestate's 4 of its 6 ms. Each lane is the step above (the
+         * rotation before the product), with its own rotation and constant; all four mixed at the end. */
+        u32 c = 0x9E3779B9u ^ len, d = 0x85EBCA6Bu;
         for (; i < n; i += 8) {
             const u32* q = p + i;
             if (ahead) {
-                __asm__ volatile("dcbt 0, %0" ::"r"(q + 16));
+                __asm__ volatile("dcbt 0, %0" ::"r"(q + 64));
             }
             HASH_A(q[0]);
             HASH_B(q[1]);
-            HASH_A(q[2]);
-            HASH_B(q[3]);
+            HASH_C(q[2]);
+            HASH_D(q[3]);
             HASH_A(q[4]);
             HASH_B(q[5]);
-            HASH_A(q[6]);
-            HASH_B(q[7]);
-            HASH_MIX();
+            HASH_C(q[6]);
+            HASH_D(q[7]);
         }
+        a += HASH_ROTL(c, 11);
+        b ^= HASH_ROTL(d, 5);
+        HASH_MIX();
     } else {
         /* (the same for whole lines) */
         for (; i < n; i++) {

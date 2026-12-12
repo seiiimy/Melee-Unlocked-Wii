@@ -116,7 +116,8 @@ void update_note_last_crash(void)
         /* (and the last run whenever it played online, whatever its end: MtnDewBatman 12-11, a YouGame
          * failure that was neither a crash nor a freeze sent nothing) */
         if (n == 0 || (strstr(s_crash, "crash:") == NULL && strstr(s_crash, "no new frame") == NULL &&
-                       !(k == 1 && s_played_online))) {
+                       !s_played_online)) { /* (any of the last three: MtnDewBatman 12-11 often starts twice,
+                                             * and his crashed run was then two starts back, never sent) */
             continue;
         }
         for (int i = 0; i < n; i++) {

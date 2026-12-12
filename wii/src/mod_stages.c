@@ -484,8 +484,9 @@ static u32 shown(const Costume* costume)
     if (set == 0 || set > COSTUME_SETS || !costume->set[set - 1].ok) {
         return 0;
     }
-    if (s_match && strncmp(costume->name, s_mine[0], 6) != 0 && strncmp(costume->name, s_mine[1], 6) != 0) {
-        return 0; /* another player's, in an online match */
+    if (s_match) {
+        return 0; /* online: the game's own costumes only (MtnDewBatman 12-11: his Wii froze as a match with
+                     his 20XX Falcon costume loaded, and crashed on its down B) */
     }
     return set;
 }

@@ -1375,7 +1375,9 @@ int so_ygws_ranked_status(char *score, int size, int *over)
 int so_ygws_saved_account(char *name, int size)
 {
 	static char text[1536];
-	char refresh[16];
+	/* (the token whole: a real one is hundreds of characters, and a buffer too
+	 * small for it read as no sign-in, Seimy and MtnDewBatman 12-11) */
+	static char refresh[sizeof(s_refresh)];
 	SoJson doc;
 	int n = so_read_file(SO_YG_SESSION_PATH, text, sizeof(text) - 1), ok = 0;
 	if (size > 0)
@@ -1390,6 +1392,7 @@ int so_ygws_saved_account(char *name, int size)
 			so_json_get_string(&doc, "name", name, size, "");
 	}
 	memset(text, 0, sizeof(text));
+	memset(refresh, 0, sizeof(refresh));
 	return ok;
 }
 

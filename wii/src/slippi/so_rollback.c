@@ -281,7 +281,10 @@ void so_mem2_checkpoint(const char *when)
  * game's ARAM and the files kept in RAM split the heap, and kept: at a
  * game's start, as the Wii's MEM2 is by then, no 13 MB block may be left */
 #define AREA_0 (8u * 1024 * 1024)
-#define AREA_1 (10u * 1024 * 1024)
+/* 9 MiB (10 until 1.2.17): Seimy 12-11, "Rollback could not start" once the launcher's YouGame sign-in
+ * held ~200 KB of MEM2 (1.2.9 left 215 KB after the savestates). Real games use at most some 9
+ * states of up to ~340 KB (about 5 MB of the 17): the 1 MB back changes no rollback. */
+#define AREA_1 (9u * 1024 * 1024)
 
 /* wii/src/copy.c, wii/src/ax_wii.c */
 void melee_wii_copy_check(void* dst, const void* src, unsigned int len);

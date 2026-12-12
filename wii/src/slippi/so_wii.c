@@ -31,6 +31,10 @@
 #include "so_provider.h"
 #include "so_util.h"
 #include "so_wii.h"
+#include "so_https.h"
+#include "so_json.h"
+#include "../launcher.h"
+#include <stdlib.h>
 #include "string.h"
 #include <stdio.h>
 
@@ -234,6 +238,7 @@ static int apply_online_boot(int wifi, int manual)
     return melee_wii_gecko_apply(codes, len);
 }
 
+static u32 UpdateWatchThread(void* unused); /* (below: a newer release, said on Online Play) */
 static SoWiiSettings s_copy;
 static int s_yg_linked; /* a YouGame account is linked (so_wii_start) */
 static int s_local_badge; /* this Wii's account wears the DEV tag: 1 the developer's, 2 Seimi's */
@@ -370,6 +375,8 @@ int so_wii_start(const SoWiiSettings* settings)
             so_client_set_provider(settings->provider, dol);
         }
         res = so_client_init();
+        if (res >= 0 && so_thread_start(UpdateWatchThread, NULL, NULL, 64 * 1024, 1) < 0)
+            so_log("wii: the update watch did not start");
         if (res < 0) {
             so_log("wii: the online client did not start (%d)", res);
             return res;
@@ -482,8 +489,48 @@ int so_wii_switch_provider(int provider)
     return so_client_switch_provider(provider);
 }
 
+/* A newer release, found while playing (owner 12-11: "pop up when they are playing and tell them it's
+ * available"): Online Play's description line says so. Checked by a thread of the lowest priority,
+ * a minute after the start and then every 10 minutes, never during a match. */
+static char s_update[24];
+
+static u32 UpdateWatchThread(void* unused)
+{
+    (void) unused;
+    so_sleep_us(60u * 1000000u);
+    for (;;) {
+        SoClientState st = so_client_state();
+        if (!s_update[0] && st != SO_CLIENT_CONNECTING && st != SO_CLIENT_CONNECTED) {
+            u8* body = NULL;
+            u32 len = 0;
+            char error[96], tag[24];
+            if (so_https_get(MELEE_WII_UPDATE_URL, "application/json", "melee-wii/" MELEE_WII_VERSION, 64u * 1024,
+                             &body, &len, NULL, NULL, error, sizeof(error)) == 0 && body != NULL) {
+                SoJson doc;
+                if (so_json_parse(&doc, (const char*) body, len) == 0 && so_json_type(&doc) == SO_JSON_OBJECT) {
+                    so_json_get_string(&doc, "tag_name", tag, sizeof(tag), "");
+                    {
+                        const char* v = tag[0] == 'v' ? tag + 1 : tag;
+                        if (v[0] && so_version_newer(v, MELEE_WII_VERSION)) {
+                            strlcpy(s_update, v, sizeof(s_update));
+                            so_log("update: %s is out (this is " MELEE_WII_VERSION "): Online Play says so", s_update);
+                        }
+                    }
+                }
+            }
+            free(body);
+        }
+        so_sleep_us(600u * 1000000u);
+    }
+    return 0;
+}
+
 void so_wii_provider_hint(int refused, char* out, int size)
 {
+    if (refused >= 0 && s_update[0]) {
+        snprintf(out, (size_t) size, "Update %s is out: restart Melee to get it", s_update);
+        return;
+    }
     if (refused < 0) {
         snprintf(out, (size_t) size, "%s", so_provider_refusal((SoSwitchResult) refused));
         return;

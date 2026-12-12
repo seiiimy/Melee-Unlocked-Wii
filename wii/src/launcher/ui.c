@@ -420,7 +420,10 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         gfx_round_rect(cx, by, bw, 23, 10, MU_ACC_HI, 255);
         gfx_rect(cx, by + 13, bw, 12, MU_ACC_HI, 255);
         gfx_gradient_v(cx + 2, by + 23, bw - 4, 21, MU_ACC_HI, MU_ACC_LO);
-        gfx_text(&font_small, cx + 16, by + 14, 0xDDE3FF, "A");
+        /* the controller's A: a green button with its letter (owner 12-11) */
+        gfx_round_rect(cx + 10, by + 9, 28, 28, 14, 0x0E7A3C, 255);
+        gfx_round_rect(cx + 11, by + 10, 26, 26, 13, 0x2ECC71, 255);
+        gfx_text_centered(&font_body_bold, cx + 24, by + 12, 0xFFFFFF, "A");
         gfx_text(&font_body_bold, cx + (bw - gfx_text_width(&font_body_bold, button)) / 2 + 6, by + 12, 0xFFFFFF, button);
     }
 
@@ -430,9 +433,18 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         char path[128];
         gfx_round_rect(cx - 1, cy - 1, cw + 2, 120, 10, MU_CARD_BORDER, 255);
         gfx_round_rect(cx, cy, cw, 118, 10, MU_CARD, 255);
-        snprintf(line, sizeof(line), "%s  rev %d  \xC2\xB7  ", s_disc_id, s_disc_revision);
-        fit_string(&font_small, s_disc_path, 270 - gfx_text_width(&font_small, line), 1, path, sizeof(path));
-        snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s", path);
+        {
+            /* (owner 12-11: plainer) "Melee 1.02 NTSC  ·  game.iso": the version, then the file's name */
+            const char* file = strrchr(s_disc_path, '/');
+            file = file != NULL ? file + 1 : s_disc_path;
+            if (strcmp(s_disc_id, "GALE01") == 0) {
+                snprintf(line, sizeof(line), "Melee 1.%02d NTSC  \xC2\xB7  ", s_disc_revision);
+            } else {
+                snprintf(line, sizeof(line), "%s  \xC2\xB7  ", s_disc_id);
+            }
+            fit_string(&font_small, file, 270 - gfx_text_width(&font_small, line), 0, path, sizeof(path));
+            snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s", path);
+        }
         card_status(cx + 14, cy + 10, "Disc", s_disc_state == 0 && s_disc_revision == 2 ? 1 : s_disc_state == 0 ? -1 : 0,
                     s_disc_state == 0 ? line : s_disc_state == -1 ? "none found" : "not Melee (GALE01)");
         if (st->have_account) {
@@ -456,6 +468,8 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         }
     }
     gfx_text(&font_small, cx, 372, MU_FAINT, "Melee for the Wii " MELEE_WII_VERSION "  \xC2\xB7  YouGame + Slippi Online");
+    /* (owner 12-11) the port's author, and this fork's */
+    gfx_text(&font_small, cx, 392, MU_FAINT, "Port by wize-logic  \xC2\xB7  YouGame online fork by Hero88go and Seimy");
     gfx_text(&font_small, cx, 448, MU_DIM, "A  choose     + / X  settings     - / Z  game info     Y  help");
 }
 

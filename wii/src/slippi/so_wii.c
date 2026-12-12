@@ -498,16 +498,33 @@ int so_wii_switch_provider(int provider)
  * a minute after the start and then every 10 minutes, never during a match. */
 static char s_update[24];
 
+/* The online client idle (no search, no connection, no match) for `secs` in a row, waited for up to
+ * `max_secs`: 1 when it was. Background network work (a TLS connection, seconds on a Wii's Wi-Fi) runs
+ * only then, never beside a search or a match's start (MtnDewBatman 12-11: matches froze at "Ready") */
+static int idle_for(u32 secs, u32 max_secs)
+{
+    u32 quiet = 0;
+    for (u32 t = 0; t < max_secs; t++) {
+        SoClientState st = so_client_state();
+        int idle = st == SO_CLIENT_IDLE || st == SO_CLIENT_OFF || st == SO_CLIENT_ERROR;
+        quiet = idle ? quiet + 1 : 0;
+        if (quiet >= secs)
+            return 1;
+        so_sleep_us(1000000u);
+    }
+    return 0;
+}
+
 static u32 UpdateWatchThread(void* unused)
 {
     (void) unused;
-    /* each online session's start, sent (owner 12-11: logs more reliably; a run that dies later still shows) */
-    so_sleep_us(20u * 1000000u);
-    so_logsend_trigger("online session start");
-    so_sleep_us(40u * 1000000u);
+    /* each online session's start, sent (owner 12-11: logs more reliably; a run that dies later still
+     * shows), when the client is idle; a session that searches at once has its game-over log instead */
+    so_sleep_us(15u * 1000000u);
+    if (idle_for(3, 45))
+        so_logsend_trigger("online session start");
     for (;;) {
-        SoClientState st = so_client_state();
-        if (!s_update[0] && st != SO_CLIENT_CONNECTING && st != SO_CLIENT_CONNECTED) {
+        if (!s_update[0] && idle_for(30, 600)) {
             u8* body = NULL;
             u32 len = 0;
             char error[96], tag[24];

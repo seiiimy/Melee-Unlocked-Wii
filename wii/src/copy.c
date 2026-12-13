@@ -94,6 +94,25 @@ static void cpu_copy_ahead(u8* dst, const u8* src, u32 len, u32 ahead)
     src += head;
     len -= head;
     if (((u32) src & 7) == 0) {
+        /* A full piece is sixteen aligned cache lines. Keep the
+         * smaller edge copies on the general path. */
+        if (len == 512) {
+            for (u32 off = 0; off < 512; off += 128) {
+                #pragma GCC unroll 4
+                for (u32 j = 0; j < 128; j += 32) {
+                    const double* s = (const double*)(src + off + j);
+                    double* d = (double*)(dst + off + j);
+                    __asm__ volatile("dcbt 0, %0" :: "r"(src + off + j + ahead));
+                    double a = s[0], b = s[1], c = s[2], e = s[3];
+                    __asm__ volatile("dcbz 0, %0" :: "r"(d) : "memory");
+                    d[0] = a;
+                    d[1] = b;
+                    d[2] = c;
+                    d[3] = e;
+                }
+            }
+            return;
+        }
         while (len >= 32) {
             const double* s = (const double*) src;
             double* d = (double*) dst;

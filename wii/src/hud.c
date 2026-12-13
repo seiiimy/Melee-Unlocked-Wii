@@ -143,8 +143,69 @@ static void put(u8* pix, int w, int h, int x, int y, u32 rgb, int a)
 
 /* ---- the frame buffer (the interrupt's part: integers only) ------------ */
 
+/* The network panel mostly consists of the same background pixel.
+ * Precompute its exact integer blend once on the game thread. Shared
+ * chroma must still be blended twice, in the original pixel order. */
+static u8 panel_mix[3][256];
+static u32 panel_background;
+static int panel_ready;
+static void panel_prepare(const u8* bg)
+{
+    if (panel_ready)
+        return;
+    for (int c = 0; c < 3; ++c) {
+        int alpha = c ? bg[3] >> 1 : bg[3];
+        for (int i = 0; i < 256; ++i) {
+            int v = i + ((bg[c] - i) * alpha) / 256;
+            if (c)
+                v += ((bg[c] - v) * alpha) / 256;
+            panel_mix[c][i] = (u8)v;
+        }
+    }
+    memcpy(&panel_background, bg, sizeof(panel_background));
+    panel_ready = 1;
+}
+
+static inline u8 mix_channel(int dst, int src, int alpha)
+{
+    return (u8)(dst + ((src - dst) * alpha) / 256);
+}
+
+static void blit_panel(u32* fb, const Sprite* s)
+{
+    const u8* p = s->yuva;
+    for (int y = 0; y < PANEL_H; y++) {
+        u8* q = (u8*)fb + 2 * ((s->y + y) * s_fbw + s->x);
+        for (int x = 0; x < PANEL_W; x += 2, p += 8, q += 4) {
+            int a = p[3], b = p[7];
+            /* A low-coverage pixel can change colour without changing
+             * the rounded alpha. Match both full pixels. */
+            u32 left, right;
+            memcpy(&left, p, sizeof(left));
+            memcpy(&right, p + 4, sizeof(right));
+            if (left == panel_background && right == panel_background) {
+                q[0] = panel_mix[0][q[0]];
+                q[1] = panel_mix[1][q[1]];
+                q[2] = panel_mix[0][q[2]];
+                q[3] = panel_mix[2][q[3]];
+            } else {
+                q[0] = mix_channel(q[0], p[0], a);
+                q[2] = mix_channel(q[2], p[4], b);
+                q[1] = mix_channel(mix_channel(q[1], p[1], a >> 1), p[5], b >> 1);
+                q[3] = mix_channel(mix_channel(q[3], p[2], a >> 1), p[6], b >> 1);
+            }
+        }
+    }
+}
+
 static void blit(u32* fb, const Sprite* s)
 {
+    if (s == &s_panel && panel_ready && s->w == PANEL_W && s->h == PANEL_H &&
+        s->x >= 0 && !(s->x & 1) && s->x <= s_fbw - PANEL_W &&
+        s->y >= 0 && s->y <= s_fbh - PANEL_H) {
+        blit_panel(fb, s);
+        return;
+    }
     const u8* src = s->yuva;
     int x0 = s->x, y0 = s->y;
     for (int yy = 0; yy < s->h; yy++) {
@@ -617,6 +678,7 @@ void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 loads, u32 waited)
         u8 bg[4];
         yuv(0x0A0D18, bg);
         bg[3] = 170;
+        panel_prepare(bg);
         for (int i = 0; i < PANEL_W * PANEL_H; i++)
             memcpy(pix + i * 4, bg, 4);
         snprintf(line, sizeof(line), "%u ms", (unsigned) ping);

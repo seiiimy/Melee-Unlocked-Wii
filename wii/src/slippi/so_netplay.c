@@ -381,11 +381,14 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 			np->last_frame_us[remote]);
 	else
 		offset = so_time_sync_sample(now_us, np->ping_us[remote], frame, 0, now_us);
-	so_time_sync_add(&np->time_sync[remote], (s32)offset);
 
 	{
 		s32 before = np->remote_pads[remote].head_frame;
 		added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
+		/* Resends, stale and rejected pads do not represent a fresh
+		 * send time. Feeding them to sync makes us appear ahead. */
+		if (added > 0)
+			so_time_sync_add(&np->time_sync[remote], (s32)offset);
 		/* each new real input against the mid-frame input that predicted it */
 		if (added > 0 && so_suggest_configured()) {
 			s32 f;
@@ -1294,7 +1297,7 @@ void so_np_remote_checksum(int remote, s32 *frame, u32 *checksum)
 	*checksum = np->checksum[remote];
 }
 
-s32 so_np_time_offset_us(void)
+static s32 time_offset_us(int recent)
 {
 	s32 best = 0;
 	int i, have = 0, valid;
@@ -1302,7 +1305,8 @@ s32 so_np_time_offset_us(void)
 		s32 offset;
 		if (!np->player_active[so_np_remote_player_idx(i)])
 			continue;
-		offset = so_time_sync_offset(&np->time_sync[i], &valid);
+		offset = recent ? so_time_sync_recent(&np->time_sync[i], &valid) :
+		                 so_time_sync_offset(&np->time_sync[i], &valid);
 		if (!valid)
 			continue;
 		if (!have || offset < best)
@@ -1310,6 +1314,16 @@ s32 so_np_time_offset_us(void)
 		have = 1;
 	}
 	return best;
+}
+
+s32 so_np_time_offset_us(void)
+{
+	return time_offset_us(0);
+}
+
+s32 so_np_recent_offset_us(void)
+{
+	return time_offset_us(1);
 }
 
 u32 so_np_ping_us(int remote)

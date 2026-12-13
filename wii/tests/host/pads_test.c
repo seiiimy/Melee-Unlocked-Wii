@@ -8,6 +8,20 @@ static void pad_for(int frame, unsigned char *p) { for (int i = 0; i < SO_PAD_SI
 
 int main(void)
 {
+	/* The peer caught up while the long estimate still says we lead. */
+	for (int start = 0; start < SO_TIME_SYNC_SAMPLES; ++start) {
+		SoTimeSync samples;
+		int valid;
+		so_time_sync_reset(&samples);
+		assert(!so_time_sync_recent(&samples, &valid) && !valid);
+		for (int k = 0; k < SO_TIME_SYNC_SAMPLES + start; ++k)
+			so_time_sync_add(&samples, 57000);
+		assert(so_time_sync_recent(&samples, &valid) == 57000 && valid);
+		for (int k = 0; k < 6; ++k)
+			so_time_sync_add(&samples, k == 0 ? 99000 : k == 1 ? -80000 : 6000);
+		assert(so_time_sync_offset(&samples, &valid) == 57000 && valid);
+		assert(so_time_sync_recent(&samples, &valid) == 6000 && valid);
+	}
 	/* Long ACK gaps, including a wrap of the local ring. */
 	SoLocalPads local;
 	SoLocalPad pad = {0};

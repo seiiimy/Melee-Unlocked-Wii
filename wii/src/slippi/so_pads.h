@@ -128,6 +128,8 @@ void so_time_sync_add(SoTimeSync *s, s32 offset_us);
  * CalcTimeOffsetUs); `*valid` is 0 when there are too few samples. */
 s32 so_time_sync_offset(const SoTimeSync *s, int *valid);
 
+s32 so_time_sync_recent(const SoTimeSync *s, int *valid);
+
 /* The offset sample for one received pad packet, as in OnData: positive when
  * we run ahead of the peer. `local_frame`/`local_sent_us` are our newest
  * sent frame and its send time; `ping_us` is the latest round trip. */

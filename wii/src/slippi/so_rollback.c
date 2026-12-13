@@ -77,8 +77,14 @@ _Static_assert(MAX_SEGS <= 65535, "segment indexes must fit in u16");
 
 typedef struct {
     u16 seg, buf; /* the piece, and its copy before the capture */
-    u32 hash_hi, hash_lo; /* that copy's hash */
 } Rec;
+
+/* Keep the hot undo entries together. The fallback uses the parallel
+ * hash array in the same allocation. Both use the same ring index. */
+typedef struct {
+    Rec entries[MAX_RECS];
+    u64 hashes[MAX_RECS];
+} UndoRing;
 
 /* A savestate: the frame, and its undo records ([first, end) of the ring) */
 typedef struct {
@@ -127,7 +133,7 @@ static Run* s_runs;
 static int s_run_count;
 static u16* s_free; /* the buffers not in use */
 static u32 s_free_count, s_min_free, s_pressure_drops;
-static Rec* s_recs; /* the undo records: a ring */
+static UndoRing* s_recs; /* the undo records: a ring */
 static u32 s_rec_head, s_rec_tail; /* records ever written, ever dropped */
 static Capture s_caps[CAPTURES];
 /* Completion serials increase with captures. Scan newest first, stopping
@@ -173,7 +179,7 @@ static struct {
 } s_load_hist[LOAD_HISTORY];
 static u32 s_load_hist_count;
 
-static int s_skip_left, s_skipping;
+static int s_skip_left, s_skipping, s_confirm_sync;
 static int s_waits_in_time; /* the last "wait" of so_rollback_ready was the time sync's */
 static struct {
     u32 captures, loads, missing, skips, stalls, dropped, checks, check_bad;
@@ -364,7 +370,7 @@ static void reserve(void)
     RESERVE_ARRAY(s_runs, MAX_RUNS);
     RESERVE_ARRAY(s_changed_page, MAX_SEGS);
     RESERVE_ARRAY(s_cur, MAX_SEGS);
-    RESERVE_ARRAY(s_recs, MAX_RECS);
+    RESERVE_ARRAY(s_recs, 1);
     RESERVE_ARRAY(s_free, (AREA_0 + AREA_1) / BUF_SIZE);
 #undef RESERVE_ARRAY
     if (s_area[0] == NULL || s_area[1] == NULL || s_changed_page == NULL || s_cur == NULL || s_recs == NULL ||
@@ -487,6 +493,8 @@ void melee_wii_window_wait(u32 index);
 #define WINDOW_AHEAD 6
 
 static int s_hash_by_window; /* hash_check: faster on this console */
+static int s_fast_base;
+static u32 s_base_copies;
 static int s_compare_mirror; /* chosen before save_all, fixed for the game */
 
 /* Forward compaction never overwrites an unread entry. On restore,
@@ -608,6 +616,25 @@ static void hash_check(void)
     IRQ_Restore(level);
     s_hash_by_window = window_us != 0 && same && window_us < cpu_us;
     s_compare_mirror = !s_hash_by_window && sampled == n/4 && !different && compare_us && compare_us < cpu_us/5;
+    /* Benchmark the same permuted pieces into unused storage before
+     * save_all. Only the first save after a restore can overwrite the
+     * current images without allocating undo slots. */
+    u32 base_us = 0;
+    s_fast_base = 0;
+    if (s_compare_mirror) {
+        level = IRQ_Disable();
+        t = so_time_us();
+        melee_wii_copy_begin();
+        for (u32 k = 0; k < sampled; ++k) {
+            u32 off = ((k * 137u) % n) * BUF_SIZE;
+            melee_wii_copy(s_area[1] + off, data + off, BUF_SIZE);
+        }
+        int done = melee_wii_copy_end();
+        base_us = (u32)(so_time_us() - t);
+        IRQ_Restore(level);
+        s_fast_base = !done && base_us && base_us < compare_us * 3 / 4;
+    }
+    so_log("rollback: base copy %u us, fast base %d", (unsigned)base_us, s_fast_base);
     so_log("rollback: %u KB mirror comparison %u us, %u differences, using %s",
            (unsigned)(sampled * BUF_SIZE / 1024), (unsigned)compare_us, (unsigned)different,
            s_compare_mirror ? "exact bytes" : "hashes");
@@ -908,7 +935,7 @@ void so_rollback_start_game(void)
     memset(&s_lsum, 0, sizeof(s_lsum));
     s_load_hashed = s_load_extra = 0;
     s_load_hist_count = 0;
-    s_skip_left = s_skipping = 0;
+    s_skip_left = s_skipping = s_confirm_sync = 0;
     s_big_kb = s_big_us = s_big_count = 0;
     memset(s_region_bytes, 0, sizeof(s_region_bytes));
     s_gpu_bytes = s_untracked_bytes = 0;
@@ -946,6 +973,7 @@ void so_rollback_start_game(void)
     s_rec_head = s_rec_tail = 0;
     s_landed_count = 0;
     s_capture_serial = 0;
+    s_base_copies = 0;
     s_landed_kept = 0;
     s_cap_count = 0;
     s_ready = 1;
@@ -988,6 +1016,7 @@ void so_rollback_end_game(void)
         if (s_landed_kept) {
             so_log("rollback: %u pieces of the disc's reads kept across loads", (unsigned) s_landed_kept);
         }
+        so_log("rollback: %u direct base saves", (unsigned)s_base_copies);
         if (s_stats.captures) {
             u32 n = s_stats.captures;
             so_log("rollback: a savestate's average: %u us (%u finding the written pages, %u checking them, %u "
@@ -1085,10 +1114,20 @@ int so_rollback_ready(s32 frame, s32 finalized, int remotes)
     /* Time sync (Dolphin's shouldSkipOnlineFrame): every 30 frames, if ahead
      * of the opponent, wait some frames: up to 5 at the start (by 10 ms),
      * later one (by two frames and 10 ms; the PC side slows down for less) */
-    if (frame % SYNC_INTERVAL == 0 && !s_skipping) {
+    if (!s_skipping && (frame % SYNC_INTERVAL == 0 ||
+                        (s_confirm_sync && frame % SYNC_INTERVAL == 12))) {
         s32 offset = so_np_time_offset_us();
         s32 limit = frame <= 120 ? 10000 : 2 * FRAME_US + 10000;
-        if (offset > limit) {
+        /* A short burst of late arrivals can make the trimmed estimate
+         * cross the threshold. Confirm a marginal lead after twelve more
+         * frames of play. Startup, large leads and the prediction limit
+         * still take effect immediately. */
+        if (s_confirm_sync && frame % SYNC_INTERVAL == 12 && offset > limit &&
+            offset <= limit + FRAME_US && so_np_recent_offset_us() <= limit)
+            offset = 0;
+        s_confirm_sync = frame > 120 && frame % SYNC_INTERVAL == 0 &&
+                         offset > limit && offset <= limit + FRAME_US;
+        if (offset > limit && !s_confirm_sync) {
             int most = frame <= 120 ? 5 : 1;
             s_skip_left = (offset - 10000) / FRAME_US + 1;
             if (s_skip_left > most) {
@@ -1132,7 +1171,7 @@ static void save_all(void)
 static void free_records(u32 first, u32 end)
 {
     for (u32 r = first; r != end; r++) {
-        s_free[s_free_count++] = s_recs[r % MAX_RECS].buf;
+        s_free[s_free_count++] = s_recs->entries[r % MAX_RECS].buf;
     }
 }
 
@@ -1244,7 +1283,14 @@ void so_savestate_capture(s32 frame)
     t_pages = so_time_us();
     melee_wii_audio_guard();
     if (s_compare_mirror) {
-        n = compare_mirror(cand, 1, CHECKS);
+        if (s_fast_base && !CHECKS && !s_cap_count && cand <= 2048) {
+            /* No undo history is live. Replacing each marked piece
+             * gives the same base image without first reading MEM2. */
+            n = (u32)cand;
+            ++s_base_copies;
+        } else {
+            n = compare_mirror(cand, 1, CHECKS);
+        }
     } else {
         hash_list(cand);
         for (int k = 0; k < cand; k++) {
@@ -1286,12 +1332,17 @@ void so_savestate_capture(s32 frame)
     for (u32 k = 0; k < n; k++) {
         int i = s_marked[k];
         const Seg* g = &s_segs[i];
+        if (k && !(k & 255))
+            melee_wii_audio_guard();
         if (keep_records) {
-            Rec* r = &s_recs[s_rec_head++ % MAX_RECS];
+            u32 slot = s_rec_head++ % MAX_RECS;
+            Rec* r = &s_recs->entries[slot];
             r->seg = (u16) i;
             r->buf = s_cur[i];
-            r->hash_hi = (u32) (s_hash[i] >> 32);
-            r->hash_lo = (u32) s_hash[i];
+            /* Direct comparison only needs the buffer index for undo. */
+            if (!s_compare_mirror) {
+                s_recs->hashes[slot] = s_hash[i];
+            }
             s_cur[i] = s_free[--s_free_count];
         }
         if (!s_compare_mirror)
@@ -1429,10 +1480,11 @@ void so_savestate_load(s32 frame, const u8* preserve)
      * At most s_seg_count unique entries, even after repeated writes. */
     for (int k = s_cap_count - 1; k > target; k--) {
         for (u32 r = s_caps[k].first; r != s_caps[k].end; r++) {
-            const Rec* rec = &s_recs[r % MAX_RECS];
+            const Rec* rec = &s_recs->entries[r % MAX_RECS];
             s_free[s_free_count++] = s_cur[rec->seg];
             s_cur[rec->seg] = rec->buf;
-            s_hash[rec->seg] = ((u64) rec->hash_hi << 32) | rec->hash_lo;
+            if (!s_compare_mirror)
+                s_hash[rec->seg] = s_recs->hashes[r % MAX_RECS];
             if (!s_changed_page[rec->seg]) {
                 s_marked[total++] = rec->seg;
             }

@@ -5,6 +5,11 @@
  */
 #define SO_FILE_ID "exi"
 #include "so_wii.h"
+#include "../frame_budget.h"
+/* Host fixtures link without the Wii video driver. */
+void melee_frame_phase(unsigned, unsigned, unsigned) __attribute__((weak));
+const FrameSample* melee_frame_miss(unsigned) __attribute__((weak));
+#define PHASE(p,f,w) do { if (melee_frame_phase) melee_frame_phase(p,f,w); } while (0)
 #include "so_suggest.h"
 #include "so_logsend.h"
 #include "so_exi.h"
@@ -784,6 +789,19 @@ static void log_game(void)
 	if (melee_wii_pacing_finish) {
 		u32 p[17] = {0};
 		melee_wii_pacing_finish(p);
+		unsigned logged = 0;
+		const FrameSample *m;
+		while (melee_frame_miss && (m = melee_frame_miss(logged)) != NULL) {
+			unsigned t[FB_PHASES];
+			for (unsigned j = 0; j < FB_PHASES; j++)
+				t[j] = (unsigned)((u64)m->ticks[j] * 4 / 243);
+			so_log("VI miss %u frame %u wait %u us save %u load %u pad %u lock %u HUD %u retrace %u other %u",
+				(unsigned)m->interval, (unsigned)m->frame, (unsigned)m->wait,
+				t[FB_SAVE], t[FB_LOAD], t[FB_PAD], t[FB_LOCK], t[FB_HUD], t[FB_RETRACE], t[FB_OTHER]);
+			logged++;
+		}
+		if (logged < p[9])
+			so_log("VI miss detail limit: %u additional intervals", (unsigned)p[9] - logged);
 		so_log("VI: %u intervals, %u mHz, %u over 20ms, %u without submit, %u multi, longest empty run %u",
 			(unsigned)p[6], (unsigned)p[7], (unsigned)p[8], (unsigned)p[9], (unsigned)p[10], (unsigned)p[11]);
 		so_log("frame waits: %u remote input, %u clock sync, %u pad queue",
@@ -960,11 +978,13 @@ static void on_online_inputs(const u8 *p)
 		}
 	}
 	x.last_frame = frame;
+	PHASE(FB_LOCK, frame, 0);
 
 	/* Exclude setup and the previous game's report from lock contention. */
 	t_lock_start = so_time_us();
 	so_client_lock();
 	t_lock = so_time_us() - t_lock_start;
+	PHASE(FB_PAD, frame, 0);
 	if (t_lock > x.game.max_lock_us)
 		x.game.max_lock_us = (u32)t_lock;
 	/* L+R+A+Start in Party: we leave, which the others take as a drop */
@@ -1051,6 +1071,7 @@ static void on_online_inputs(const u8 *p)
 		r[0] = RESP_SKIP;
 		x.stats.b0_skips++;
 		x.game.skips++;
+		PHASE(FB_PAD, frame, why == SO_GAMELOG_WAIT_INPUTS ? 1 : why == SO_GAMELOG_WAIT_SYNC ? 2 : 4);
 		s_input_waits += why == SO_GAMELOG_WAIT_INPUTS;
 		s_sync_waits += why == SO_GAMELOG_WAIT_SYNC;
 		if (x.game.run++ == 0) {
@@ -2029,18 +2050,24 @@ void so_exi_write(const u8 *request, u32 dma_len)
 	x.file_pending = 0;
 	switch (cmd) {
 	case CMD_ONLINE_INPUTS:
-		if (!reentered_b0(request, prev_cmd, prev_read, prev_answer))
+		if (!reentered_b0(request, prev_cmd, prev_read, prev_answer)) {
 			on_online_inputs(request);
+			PHASE(FB_OTHER, 0, 0);
+		}
 		break;
 	case CMD_CAPTURE_SAVESTATE:
 		if (so_rollback_enabled()) {
+			PHASE(FB_SAVE, 0, 0);
 			so_savestate_capture((s32)so_get_u32(request + 1));
+			PHASE(FB_OTHER, 0, 0);
 			break;
 		}
 		/* fall through: lockstep never predicts, so these should never come */
 	case CMD_LOAD_SAVESTATE:
 		if (cmd == CMD_LOAD_SAVESTATE && so_rollback_enabled()) {
+			PHASE(FB_LOAD, 0, 0);
 			so_savestate_load((s32)so_get_u32(request + 1), request + 5);
+			PHASE(FB_OTHER, 0, 0);
 			break;
 		}
 		if (x.stats.savestate_requests++ < 4)

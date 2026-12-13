@@ -225,6 +225,19 @@ s32 so_time_sync_offset(const SoTimeSync *s, int *valid)
 	return (s32)(sum / (s64)(n - 2 * trim));
 }
 
+/* A peer can catch up before the 30-sample average reflects it.
+ * Use the same trimmed estimator on the last six fresh packets. */
+s32 so_time_sync_recent(const SoTimeSync *s, int *valid)
+{
+	SoTimeSync recent;
+	if (s->count < 6)
+		return so_time_sync_offset(s, valid);
+	recent.count = recent.next = 6;
+	for (u32 k = 0; k < 6; ++k)
+		recent.samples[k] = s->samples[(s->next + SO_TIME_SYNC_SAMPLES - 6 + k) % SO_TIME_SYNC_SAMPLES];
+	return so_time_sync_offset(&recent, valid);
+}
+
 s32 so_time_sync_sample(u64 arrived_us, u32 ping_us, s32 remote_frame, s32 local_frame, u64 local_sent_us)
 {
 	s64 remote_sent_us = (s64)arrived_us - (s64)(ping_us / 2);

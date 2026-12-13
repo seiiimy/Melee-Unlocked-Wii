@@ -130,6 +130,7 @@ void so_np_remote_checksum(int remote, s32 *frame, u32 *checksum);
 
 /* How far we run ahead of the slowest opponent (CalcTimeOffsetUs). */
 s32 so_np_time_offset_us(void);
+s32 so_np_recent_offset_us(void);
 u32 so_np_ping_us(int remote);
 /* The round trip (ms) as ENet has measured it since connecting, before and
  * between games: the median of its newest readings, the slowest opponent's;

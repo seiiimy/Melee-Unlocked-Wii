@@ -134,7 +134,7 @@ u32 input_held(void)
     return s_held_prev;
 }
 
-/* Tests only: sd:/apps/melee/test_launcher_keys.txt, lines "<poll> <keys>"
+/* Tests only: sd:/apps/melee-unlocked/test_launcher_keys.txt, lines "<poll> <keys>"
  * (keys: the IN_ bits, decimal), each pressed at that poll of input_poll: the
  * launcher's menus driven in Dolphin the way a player drives them */
 static u32 test_keys(void)
@@ -144,7 +144,7 @@ static u32 test_keys(void)
     static u32 polls;
     u32 out = 0;
     if (!loaded) {
-        FILE* f = fopen("sd:/apps/melee/test_launcher_keys.txt", "r");
+        FILE* f = fopen("sd:/apps/melee-unlocked/test_launcher_keys.txt", "r");
         char line[64];
         loaded = 1;
         while (f != NULL && count < 64 && fgets(line, sizeof(line), f) != NULL) {

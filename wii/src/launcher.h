@@ -7,14 +7,14 @@
 #include <stddef.h>
 
 #ifndef MELEE_WII_VERSION /* (the host tests set their own) */
-#define MELEE_WII_VERSION "1.2.43"
+#define MELEE_WII_VERSION "1.2.44"
 #endif
 /* Where the launcher looks for newer releases (launcher/update.c): the YouGame build's page, a
  * file shaped as GitHub's latest-release answer (tag_name, assets: name, browser_download_url,
  * digest). Not wize-logic/melee-wii's releases: those have no YouGame. Cloudflare Pages' TLS
  * roots (GTS, ISRG) are in so_tls_ta.c. */
 #ifndef MELEE_WII_UPDATE_URL
-#define MELEE_WII_UPDATE_URL "https://melee-wii-yougame.pages.dev/releases/latest.json"
+#define MELEE_WII_UPDATE_URL "https://melee-wii-yougame.pages.dev/releases/unlocked/latest.json"
 #endif
 
 enum { LAUNCH_MELEE, LAUNCH_ONLINE, LAUNCH_MOD };
@@ -24,7 +24,7 @@ enum { LAUNCH_MELEE, LAUNCH_ONLINE, LAUNCH_MOD };
  * is given without a setting of the player's asking for it) */
 #define LAUNCH_SCREEN_AUTO 3
 
-/* apps/melee/settings.ini (on the drive the port started from). The online rumble and input delay are
+/* apps/melee-unlocked/settings.ini (on the drive the port started from). The online rumble and input delay are
  * Slippi's own files (rumble.txt, config.ini in its folder); the character
  * select screen writes delay.txt, the Manual delay's number. */
 typedef struct LauncherSettings {
@@ -59,7 +59,7 @@ void launcher_settings_default(LauncherSettings* s);
 int launcher_settings_load(LauncherSettings* s, const char* path);
 int launcher_settings_save(const LauncherSettings* s, const char* path);
 
-/* apps/melee on the drive the port was started from (main.c) */
+/* apps/melee-unlocked on the drive the port was started from (main.c) */
 const char* melee_wii_app_dir(void);
 const char* melee_wii_slippi_dir(void);
 const char* melee_wii_settings_path(void);

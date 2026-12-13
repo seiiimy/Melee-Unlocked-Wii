@@ -508,7 +508,7 @@ static void keep_loader_stub(void)
     }
 }
 
-/* Tests (sd:/apps/melee/exittest): a loader's stub as the Homebrew Channel
+/* Tests (sd:/apps/melee-unlocked/exittest): a loader's stub as the Homebrew Channel
  * leaves one, here a branch to itself, and the reset button's exit 20 s on,
  * from the watcher's thread as the button's: where the CPU ends up (Dolphin's
  * debugger, dolphin_run.py --backtrace) shows whether the exit gets to it */
@@ -561,7 +561,7 @@ static void before_exit(void)
 }
 
 /* ---- another version's program (owner 12-11: the launcher's Versions) --------------------------
- * A DOL (another release's apps/melee/boot.dol, read into memory) started in place of this one,
+ * A DOL (another release's apps/melee-unlocked/boot.dol, read into memory) started in place of this one,
  * this one's launcher staying installed: the system shut down as for leaving to the loader, then a
  * small copier, put where no DOL loads (0x80003400, under the game's image), puts the DOL's
  * sections in place, clears its bss and jumps to its entry. The loader's stub at 0x80001800 is kept,
@@ -719,14 +719,14 @@ static void gx_reset(void)
     }
 }
 
-/* The port's own folder: apps/melee on the drive the Homebrew Channel
- * started it from (argv[0]: "usb:/apps/melee/boot.dol"), else on the SD card,
+/* The port's own folder: apps/melee-unlocked on the drive the Homebrew Channel
+ * started it from (argv[0]: "usb:/apps/melee-unlocked/boot.dol"), else on the SD card,
  * else on a USB drive that has it (a loader that passes no path). Its
  * settings, Slippi's folder and account, saves, codes and logs are there. */
 static char s_drive[8] = "sd:/";
-static char s_app_dir[24] = "sd:/apps/melee";
-static char s_slippi_dir[32] = "sd:/apps/melee/slippi";
-static char s_settings[40] = "sd:/apps/melee/settings.ini";
+static char s_app_dir[48] = "sd:/apps/melee-unlocked";
+static char s_slippi_dir[64] = "sd:/apps/melee-unlocked/slippi";
+static char s_settings[72] = "sd:/apps/melee-unlocked/settings.ini";
 
 const char* melee_wii_drive_root(void)
 {
@@ -758,15 +758,15 @@ static void pick_app_dir(int argc, char** argv)
 {
     const char* path = argc > 0 && argv != NULL && argv[0] != NULL ? argv[0] : "";
     int from_usb = strncmp(path, "usb:", 4) == 0;
-    if (!from_usb && (strncmp(path, "sd:", 3) == 0 || wl_platform_fs_exists("sd:/apps/melee/boot.dol"))) {
+    if (!from_usb && (strncmp(path, "sd:", 3) == 0 || wl_platform_fs_exists("sd:/apps/melee-unlocked/boot.dol"))) {
         return;
     }
     if (wl_platform_fs_mount(WL_DEVICE_USB) != WL_OK ||
-        (!from_usb && !wl_platform_fs_exists("usb:/apps/melee/boot.dol"))) {
+        (!from_usb && !wl_platform_fs_exists("usb:/apps/melee-unlocked/boot.dol"))) {
         return;
     }
     snprintf(s_drive, sizeof(s_drive), "usb:/");
-    snprintf(s_app_dir, sizeof(s_app_dir), "%sapps/melee", s_drive);
+    snprintf(s_app_dir, sizeof(s_app_dir), "%sapps/melee-unlocked", s_drive);
     snprintf(s_slippi_dir, sizeof(s_slippi_dir), "%s/slippi", s_app_dir);
     snprintf(s_settings, sizeof(s_settings), "%s/settings.ini", s_app_dir);
 }
@@ -794,12 +794,12 @@ int main(int argc, char** argv)
     wl_platform_fs_mount(WL_DEVICE_SD);
     pick_app_dir(argc, argv);
     {
-        char logs[40];
+        char logs[64];
         snprintf(logs, sizeof(logs), "%s/logs", s_app_dir);
         wl_platform_log_init(logs);
     }
     s_main_thread = LWP_GetSelf();
-    if (wl_platform_fs_exists("sd:/apps/melee/exittest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/exittest")) {
         exit_test_stub();
     }
     wl_platform_system_watch_start(16, exit_test_tick, NULL);
@@ -824,7 +824,7 @@ int main(int argc, char** argv)
     {
         /* tests: the rollback's page tracking (mmu_track.c) */
         void melee_wii_mmu_selftest(void);
-        if (wl_platform_fs_exists("sd:/apps/melee/mmutest")) {
+        if (wl_platform_fs_exists("sd:/apps/melee-unlocked/mmutest")) {
             melee_wii_mmu_selftest();
         }
     }
@@ -838,7 +838,7 @@ int main(int argc, char** argv)
     gx_reset();
     melee_wii_stall_start();
 #ifdef MELEE_ORIG_CODE
-    if (wl_platform_fs_exists("sd:/apps/melee/lowmemtest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/lowmemtest")) {
         /* tests: the Wii's globals' memory written over, as IOS does, with
          * traps, after the game's code there (memcpy, the rest of
          * __fill_mem) */

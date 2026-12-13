@@ -1,4 +1,4 @@
-/* The launcher's settings (wii/src/launcher.c): sd:/apps/melee/settings.ini,
+/* The launcher's settings (wii/src/launcher.c): sd:/apps/melee-unlocked/settings.ini,
  * "key=value" lines. */
 
 #include "launcher.h"

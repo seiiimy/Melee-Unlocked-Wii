@@ -341,7 +341,7 @@ int melee_wii_mmu_gpu_ranges(unsigned int* addr, unsigned int* len, int max)
     return n;
 }
 
-/* A check of the tracking (main.c, when sd:/apps/melee/mmutest exists): a
+/* A check of the tracking (main.c, when sd:/apps/melee-unlocked/mmutest exists): a
  * page written shows changed, a cleared one not, the memory still reads and
  * writes through the table; then tracking off. Logs the outcome. */
 void melee_wii_mmu_selftest(void)

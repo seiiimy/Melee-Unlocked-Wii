@@ -2,7 +2,7 @@
  * libogc's structure field for field.
  *
  * For testing without a controller (Dolphin run unattended): when
- * sd:/apps/melee/input.txt exists, controller 1 plays it back. Each line is
+ * sd:/apps/melee-unlocked/input.txt exists, controller 1 plays it back. Each line is
  *     FRAME BUTTONS [STICK_X STICK_Y [SUBSTICK_X SUBSTICK_Y]]
  * (FRAME in video frames since the start, BUTTONS the PAD_BUTTON_* bits in
  * hex, the sticks -128 to 127): from that frame on, controller 1 holds them,
@@ -26,7 +26,7 @@
 
 _Static_assert(sizeof(PADStatus) == 12, "PADStatus is libogc's");
 
-#define SCRIPT_PATH "sd:/apps/melee/input.txt"
+#define SCRIPT_PATH "sd:/apps/melee-unlocked/input.txt"
 #define SCRIPT_MAX 1024
 
 typedef struct Step {

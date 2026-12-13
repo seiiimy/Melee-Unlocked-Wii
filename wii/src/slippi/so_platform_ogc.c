@@ -39,7 +39,7 @@ volatile u32 so_timer_failures;
 
 static u32 s_random = 0x2545F491;
 static char s_status[32];
-static char s_root[96] = "sd:/apps/melee/slippi";
+static char s_root[96] = "sd:/apps/melee-unlocked/slippi";
 static mutex_t s_fs_lock = LWP_MUTEX_NULL;
 
 /* Where the client's files are ("/slippi/..." in its paths): the

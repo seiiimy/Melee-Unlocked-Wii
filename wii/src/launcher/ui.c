@@ -269,7 +269,7 @@ static int s_items[ITEM_COUNT], s_item_count;
 #define MU_BAD 0xE06B5B
 #define RAIL_W 176
 
-/* The launcher's pictures, from sd:/apps/melee/art (MEM2 is short on a real Wii, Seimy 12-11: in the
+/* The launcher's pictures, from sd:/apps/melee-unlocked/art (MEM2 is short on a real Wii, Seimy 12-11: in the
  * program they took it from the game for good); freed before the game (launcher_art_free) */
 typedef struct Art {
     unsigned int* px;
@@ -339,7 +339,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
     int x = 0, cx, focus_item = s_items[focus_index < s_item_count ? focus_index : 0];
     snprintf(sub[ITEM_MELEE], sizeof(sub[0]), "%s",
              s_disc_state == 0 ? "Play offline with up to four players."
-             : s_disc_state == -1 ? "Save your Melee disc image here\n/apps/melee/game.iso"
+             : s_disc_state == -1 ? "Save your Melee disc image here\n/apps/melee-unlocked/game.iso"
                                   : "Choose a valid NTSC 1.02 Melee disc image.");
     if (s_mod_count > 0) {
         const ModDisc* m = &s_mods[s_mod_pick];
@@ -366,7 +366,7 @@ static void draw_main(int focus_index, const SlippiStatus* st)
         snprintf(sub[ITEM_UPDATE], sizeof(sub[0]), "You have version " MELEE_WII_VERSION ".");
     }
     snprintf(sub[ITEM_VERSIONS], sizeof(sub[0]),
-             "Play wize's original port or an earlier version. This launcher stays installed.");
+             "Play another Melee Unlocked version. This launcher stays installed.");
     snprintf(sub[ITEM_EXIT], sizeof(sub[0]), "Back to the Homebrew Channel.");
 
     /* the rail */
@@ -890,7 +890,7 @@ static void slippi_setup(void)
         }
         update_centred(&font_body, 310, WHITE, "Sign in on the web and download user.json.");
         update_centred(&font_small, 346, WHITE, "Turn off the Wii. Save user.json to your SD or USB drive in");
-        update_centred(&font_body_bold, 368, GOLD, "/apps/melee/slippi/");
+        update_centred(&font_body_bold, 368, GOLD, "/apps/melee-unlocked/slippi/");
         update_centred(&font_small, 400, WHITE, "Keep it private. Restart Melee and press Z in Online Play.");
         footer("A / B  back");
         present();
@@ -905,7 +905,7 @@ static int online_ready_for(int provider)
     char error[256];
     if (s_disc_state != 0) {
         message("No Melee disc image",
-                "Put your NTSC 1.02 dump on the SD card or a USB drive as /apps/melee/game.iso.",
+                "Put your NTSC 1.02 dump on the SD card or a USB drive as /apps/melee-unlocked/game.iso.",
                 RED);
         return -1;
     }
@@ -927,7 +927,7 @@ static int online_ready_for(int provider)
 #endif
     slippi_status(&st);
     if (!st.have_codeset || st.missing_shipped) {
-        snprintf(error, sizeof(error), "Copy /apps/melee/slippi from the release zip to the %s again.",
+        snprintf(error, sizeof(error), "Copy /apps/melee-unlocked/slippi from the release zip to the %s again.",
                  melee_wii_drive_name());
         message("Slippi's files are missing", error, RED);
         return -1;
@@ -1021,7 +1021,7 @@ static void settings(LauncherSettings* s)
           "Widescreen. Auto follows Wii Settings." },
         { NULL, "Safety", ON_OFF, 2, &s->safety, "Slippi's safety codes." },
         { NULL, "Cheats", ON_OFF, 2, &s->cheats,
-          "Your Gecko codes: /apps/melee/codes/GALE01.gct." },
+          "Your Gecko codes: /apps/melee-unlocked/codes/GALE01.gct." },
         { "Slippi", "Replays", ON_OFF, 2, &s->replays,
           "Save online games as .slp files." },
         { NULL, "Console mirroring", ON_OFF, 2, &s->console,
@@ -1031,7 +1031,7 @@ static void settings(LauncherSettings* s)
         { "Launcher", "Skip this screen", ON_OFF, 2, &s->skip,
           "Start the last choice right away. Hold B at startup to come back." },
         { NULL, "Diagnostics", ON_OFF, 2, &s->diagnostics,
-          "Log each online game's timing to /apps/melee/logs/diag." },
+          "Log each online game's timing to /apps/melee-unlocked/logs/diag." },
         /* only with a 20XX image */
         { "20XX", "20XX menu", ON_OFF, 2, &s->xx_menu,
           "20XX's music and looks in Slippi Online, under Extra.", NEED_20XX },
@@ -1287,11 +1287,11 @@ static void help_page(void)
         background("Help");
         gfx_round_rect(x + 40, 112, 560, 324, 14, PANEL, 235);
         help_item(x, &y, "Melee disc image", s_disc_state == 0,
-                  "Your NTSC 1.02 dump, as /apps/melee/game.iso.");
-        snprintf(how, sizeof(how), "slippi.gg/online/enable  >  /apps/melee/slippi (%s)",
+                  "Your NTSC 1.02 dump, as /apps/melee-unlocked/game.iso.");
+        snprintf(how, sizeof(how), "slippi.gg/online/enable  >  /apps/melee-unlocked/slippi (%s)",
                  melee_wii_drive_name());
         help_item(x, &y, "Slippi account", st.have_account, how);
-        snprintf(how, sizeof(how), "From the release zip, in /apps/melee/slippi on the %s.",
+        snprintf(how, sizeof(how), "From the release zip, in /apps/melee-unlocked/slippi on the %s.",
                  melee_wii_drive_name());
         help_item(x, &y, "Slippi's files", st.have_codeset && !st.missing_shipped, how);
         help_item(x, &y, "20XX image", have_20xx,
@@ -1599,7 +1599,7 @@ int launcher_ui(LauncherSettings* s)
             if (item == ITEM_MELEE) {
                 if (s_disc_state != 0) {
                     message("No Melee disc image",
-                            "Put your NTSC 1.02 dump on the SD card or a USB drive as /apps/melee/game.iso.",
+                            "Put your NTSC 1.02 dump on the SD card or a USB drive as /apps/melee-unlocked/game.iso.",
                             RED);
                     continue;
                 }

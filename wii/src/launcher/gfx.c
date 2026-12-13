@@ -273,13 +273,13 @@ static inline void yuv(u32 c, int* y, int* u, int* v)
     *v = (28784 * r - 24103 * g - 4681 * b + 32768) / 65536 + 128;
 }
 
-/* Tests only: with sd:/apps/melee/test_canvas.txt, the 400th frame's canvas is
- * written to sd:/apps/melee/canvas.ppm (a picture of the launcher without a TV) */
+/* Tests only: with sd:/apps/melee-unlocked/test_canvas.txt, the 400th frame's canvas is
+ * written to sd:/apps/melee-unlocked/canvas.ppm (a picture of the launcher without a TV) */
 static void test_canvas(void)
 {
     static int frames, checked, on;
     if (!checked) {
-        FILE* t = fopen("sd:/apps/melee/test_canvas.txt", "rb");
+        FILE* t = fopen("sd:/apps/melee-unlocked/test_canvas.txt", "rb");
         checked = 1;
         on = t != NULL;
         if (t != NULL) {
@@ -289,7 +289,7 @@ static void test_canvas(void)
     if (!on || ++frames != 400) {
         return;
     }
-    FILE* f = fopen("sd:/apps/melee/canvas.ppm", "wb");
+    FILE* f = fopen("sd:/apps/melee-unlocked/canvas.ppm", "wb");
     if (f == NULL) {
         return;
     }

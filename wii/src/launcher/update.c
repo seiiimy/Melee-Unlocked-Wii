@@ -4,7 +4,7 @@
  * (https://api.github.com/repos/<repo>/releases/latest). Installing
  * downloads the zip over TLS (so_https.c), checks the SHA-256 and each
  * file's CRC-32, and writes the files where the zip puts them, as the
- * README's install step does by hand: only apps/melee/ and the zip's two
+ * README's install step does by hand: only apps/melee-unlocked/ and the zip's two
  * files beside it. boot.dol goes last, written beside and then renamed.
  */
 #include "update.h"
@@ -356,13 +356,15 @@ static u32 le32(const u8* p)
     return le16(p) | (le16(p + 2) << 16);
 }
 
-/* Only the zip's own places: apps/melee/... and plain names at the top */
+/* Only the zip's own places: apps/melee-unlocked/... and the MU account helper and guide */
 static int allowed(const char* name)
 {
     if (name[0] == '/' || strstr(name, "..") != NULL || strchr(name, '\\') != NULL || strchr(name, ':') != NULL) {
         return 0;
     }
-    return strncmp(name, "apps/melee/", 11) == 0 || strchr(name, '/') == NULL;
+    return strncmp(name, "apps/melee-unlocked/", sizeof("apps/melee-unlocked/") - 1) == 0 ||
+           strcmp(name, "Copy my Slippi account (Melee Unlocked).bat") == 0 ||
+           strcmp(name, "Melee Unlocked README.txt") == 0;
 }
 
 /* Makes the folders of `path` (below the root) */
@@ -447,7 +449,7 @@ int update_install(void (*progress)(const char* what, int done, int total), char
     Ctx ctx = { progress };
     u8 *zip = NULL, digest[32];
     u32 zip_len = 0, eocd = 0, count, dir, at;
-    int written = 0, total;
+    int written = 0, total, boots = 0;
     char path[256];
     if (s_state != UPDATE_AVAILABLE) {
         snprintf(error, error_size, "No update to install");
@@ -488,6 +490,11 @@ int update_install(void (*progress)(const char* what, int done, int total), char
     /* everything first into memory and checked, then written: a bad zip
      * changes nothing */
     for (int pass = 0; pass < 3; pass++) {
+        if (pass == 1 && boots != 1) {
+            free(zip);
+            snprintf(error, error_size, "Expected one Melee Unlocked boot.dol");
+            return -1;
+        }
         at = dir;
         for (u32 i = 0; i < count; i++) {
             char name[200];
@@ -514,15 +521,16 @@ int update_install(void (*progress)(const char* what, int done, int total), char
                 if (nlen == 0 || name[nlen - 1] == '/') {
                     continue; /* a folder */
                 }
-                if (!allowed(name)) {
+                if (strlen(name) != nlen || !allowed(name)) {
                     if (pass == 0) {
                         free(zip);
-                        snprintf(error, error_size, "The zip has a file outside apps/melee: %.40s", name);
+                        snprintf(error, error_size, "The zip has a file outside apps/melee-unlocked: %.40s", name);
                         return -1;
                     }
                     continue;
                 }
-                is_dol = strcmp(name, "apps/melee/boot.dol") == 0;
+                is_dol = strcmp(name, "apps/melee-unlocked/boot.dol") == 0;
+                if (pass == 0 && is_dol) boots++;
                 /* pass 0: check all; 1: write all but boot.dol; 2: boot.dol */
                 if ((pass == 1 && is_dol) || (pass == 2 && !is_dol)) {
                     continue;
@@ -568,7 +576,7 @@ int update_install(void (*progress)(const char* what, int done, int total), char
 
 /* ---- other versions (owner 12-11: wize's original port and every earlier release, started from
  * here while this launcher stays installed) ---------------------------------------------------- */
-#define VERSIONS_URL "https://melee-wii-yougame.pages.dev/releases/versions.json"
+#define VERSIONS_URL "https://melee-wii-yougame.pages.dev/releases/unlocked/versions.json"
 static UpdateVersion s_versions[UPDATE_VERSIONS_MAX];
 
 int update_versions_fetch(const UpdateVersion** out, char* error, int error_size)
@@ -625,22 +633,6 @@ int update_versions_fetch(const UpdateVersion** out, char* error, int error_size
 
 int melee_wii_run_dol(const u8* dol, u32 len, char* why, int why_size); /* main.c */
 
-/* wize's releases ask GitHub for wize's newest and would install it over this launcher: in the copy
- * started, their check asks this site's page instead (the newest of these releases) */
-static void redirect_update_url(u8* dol, u32 len)
-{
-    static const char from[] = "https://api.github.com/repos/wize-logic/melee-wii/releases/latest";
-    static const char to[] = MELEE_WII_UPDATE_URL;
-    const u32 n = sizeof(from) - 1;
-    for (u32 i = 0; i + n <= len; i++) {
-        if (dol[i] == 'h' && memcmp(dol + i, from, n) == 0) {
-            memset(dol + i, 0, n);
-            memcpy(dol + i, to, sizeof(to) - 1);
-            so_log("versions: its update check asks %s", to);
-        }
-    }
-}
-
 int update_run_version(const UpdateVersion* v, void (*progress)(const char* what, int done, int total), char* error,
                        int error_size)
 {
@@ -685,7 +677,7 @@ int update_run_version(const UpdateVersion* v, void (*progress)(const char* what
         if (at + 46 + nlen > zip_len) {
             break;
         }
-        if (nlen == 19 && memcmp(zip + at + 46, "apps/melee/boot.dol", 19) == 0) {
+        if (nlen == sizeof("apps/melee-unlocked/boot.dol") - 1 && memcmp(zip + at + 46, "apps/melee-unlocked/boot.dol", nlen) == 0) {
             dol = extract(zip, zip_len, zip + at, &dol_len);
             if (dol == NULL) {
                 free(zip);
@@ -697,10 +689,9 @@ int update_run_version(const UpdateVersion* v, void (*progress)(const char* what
     }
     free(zip);
     if (dol == NULL) {
-        snprintf(error, error_size, "The zip has no apps/melee/boot.dol");
+        snprintf(error, error_size, "The zip has no apps/melee-unlocked/boot.dol");
         return -1;
     }
-    redirect_update_url(dol, dol_len);
     progress("Starting", 1, 1);
     melee_wii_run_dol(dol, dol_len, error, error_size); /* (returns only when it can't) */
     so_log("versions: could not start %s: %s", v->version, error);

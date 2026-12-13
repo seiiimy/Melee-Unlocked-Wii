@@ -150,7 +150,7 @@ instruction where the link register is free, a branch to code of its own elsewhe
 the bodies of the SDK functions the port replaces and other unused MEM1. It tests itself at the
 start (the hashes in the log).
 
-Two files in `sd:/apps/melee` (the SD card only) are for tests: `nofused` turns it off, and
+Two files in `sd:/apps/melee-unlocked` (the SD card only) are for tests: `nofused` turns it off, and
 `fusedcount` counts the results that differ (in Dolphin, with a 32 MB MEM1).
 
 ## The input delay
@@ -220,7 +220,7 @@ Nintendo's Wii LAN Adapter, or a third-party one with that chip.
 ## Replays and console mirroring
 
 - **Replays** are what Slippi's recording codes send the device each game, written as the game
-  runs to `/apps/melee/slippi/replays/Game_<date>T<time>.slp` (a whole game doesn't fit in
+  runs to `/apps/melee-unlocked/slippi/replays/Game_<date>T<time>.slp` (a whole game doesn't fit in
   memory beside the savestates). The metadata holds the start time and `playedOn: "wii"` only. An
   SD card or USB drive too slow for the stream cuts the replay short.
 - **Console mirroring** is Slippi Nintendont's protocol: Slippi Launcher connects to the Wii to
@@ -238,7 +238,7 @@ Nintendo's Wii LAN Adapter, or a third-party one with that chip.
 For finding what makes online games run badly on a console and its connection. With the launcher's
 **Diagnostics** setting on, each online game is recorded in memory as it runs (nothing is written
 or logged during the game, so the record changes nothing of what it measures) and saved after it
-as `/apps/melee/logs/diag/game-<date>T<time>.bin`, up to 1 MB a game; the newest 40 are kept.
+as `/apps/melee-unlocked/logs/diag/game-<date>T<time>.bin`, up to 1 MB a game; the newest 40 are kept.
 The log gets a few `diag:` lines of summary for each game too.
 
 The record has:
@@ -271,7 +271,7 @@ minutes of a game, and with less room it holds less (the log says how much) or t
 
 ## `config.ini`
 
-`/apps/melee/slippi/config.ini`, on the drive Melee was started from: `key=value` lines (`#` or `;`
+`/apps/melee-unlocked/slippi/config.ini`, on the drive Melee was started from: `key=value` lines (`#` or `;`
 starts a comment). The launcher writes `input_delay`; the rest is by hand. `so_config.h` describes
 every key.
 

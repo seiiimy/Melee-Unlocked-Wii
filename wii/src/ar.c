@@ -56,12 +56,12 @@ u32 ARInit(u32* stack_index_addr, u32 num_entries)
     memset(s_aram, 0, ARAM_SIZE);
     DCFlushRange(s_aram, ARAM_SIZE);
     OSReport("AR: the game's ARAM is 16 MiB of MEM2 at %p\n", s_aram);
-    if (wl_platform_fs_exists("sd:/apps/melee/crashtest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/crashtest")) {
         /* tests: a crash here, for stall.c's report */
         OSReport("AR: crashtest: a trap\n");
         __builtin_trap();
     }
-    if (wl_platform_fs_exists("sd:/apps/melee/stalltest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/stalltest")) {
         /* tests: a start that stops here, for stall.c's report */
         static OSThreadQueue never;
         OSReport("AR: stalltest: waiting for good\n");

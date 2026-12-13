@@ -1,4 +1,4 @@
-/* Slippi's folder for the launcher (LAUNCHER_SLIPPI: sd:/apps/melee/slippi):
+/* Slippi's folder for the launcher (LAUNCHER_SLIPPI: sd:/apps/melee-unlocked/slippi):
  *
  *   netplay.gct            the online codeset (Slippi Dolphin's, without its
  *                          music hooks)

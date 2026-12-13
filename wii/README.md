@@ -1,4 +1,4 @@
-# Melee for the Wii
+# Melee Unlocked
 
 Super Smash Bros. Melee running natively on the Wii as a Homebrew Channel program, from your own
 disc image, with a launcher and Slippi Online.
@@ -45,7 +45,7 @@ screen), a delay-based netcode (rollback only), and any disc other than NTSC 1.0
 
 - A Wii with the [Homebrew Channel](https://wiibrew.org/wiki/Homebrew_Channel) and an SD card
   (FAT32), or a FAT32 USB drive in its place. Settings, saves, logs and Slippi's files are in
-  `/apps/melee` on whichever of the two the Homebrew Channel starts Melee from.
+  `/apps/melee-unlocked` on whichever of the two the Homebrew Channel starts Melee from.
 - Your own NTSC 1.02 disc image (`GALE01`, revision 2): a plain, uncompressed image with a name
   ending in `.iso` (rename a `.gcm`; CISO and NKit images are not read). The launcher's **Game
   info** checks it: a 1:1 copy has the MD5 `0e63d4223b01d9aba596259dc155a174`.
@@ -56,22 +56,22 @@ screen), a delay-based netcode (rollback only), and any disc other than NTSC 1.0
 ## Installing
 
 1. Extract the release zip onto the top of the SD card (or the USB drive you start it from). It
-   adds `apps/melee` and two files beside it. (To make the zip: [Building](#building).)
-2. Put your disc image on the SD card or a USB drive as `/apps/melee/game.iso`.
-3. For Slippi Online, copy your account to `/apps/melee/slippi/user.json` on that same drive:
-   - on Windows, double-click `Copy my Slippi account (Melee).bat` at the top of the drive;
+   adds `apps/melee-unlocked` and two files beside it. (To make the zip: [Building](#building).)
+2. Put your disc image on the SD card or a USB drive as `/apps/melee-unlocked/game.iso`.
+3. For Slippi Online, copy your account to `/apps/melee-unlocked/slippi/user.json` on that same drive:
+   - on Windows, double-click `Copy my Slippi account (Melee Unlocked).bat` at the top of the drive;
    - or by hand, from Slippi Launcher's `netplay/User/Slippi/user.json` in
      `%APPDATA%\Slippi Launcher` (Windows), `~/Library/Application Support/Slippi Launcher`
      (macOS) or `~/.config/Slippi Launcher` (Linux).
 
    `user.json` is your login: keep it private.
-4. Start **Melee for the Wii** from the Homebrew Channel.
+4. Start **Melee Unlocked** from the Homebrew Channel.
 
 To return to the Homebrew Channel: in the launcher, choose **Exit** (or press HOME on a Wii
 Remote). During a game, hold **HOME** on a Wii Remote or its Classic Controller for a second, or
 press the console's **RESET** button.
 
-The disc image is looked for as `/apps/melee/game.iso`, `/apps/melee/GALE01.iso`,
+The disc image is looked for as `/apps/melee-unlocked/game.iso`, `/apps/melee-unlocked/GALE01.iso`,
 `/games/GALE01.iso`, `/games/melee.iso` and `/melee.iso`, on the SD card and then on a USB drive.
 
 ## The launcher
@@ -94,7 +94,7 @@ The disc image is looked for as `/apps/melee/game.iso`, `/apps/melee/GALE01.iso`
 
 ### Settings
 
-Kept in `/apps/melee/settings.ini`, on the drive Melee was started from.
+Kept in `/apps/melee-unlocked/settings.ini`, on the drive Melee was started from.
 
 | Setting | Choices (default first) | |
 |---|---|---|
@@ -132,14 +132,14 @@ the start still asks.
 
 ### Updates
 
-**Check for updates** on the main menu asks this project's GitHub releases for a newer version,
+**Check for updates** on the main menu asks the separate MU release feed for a newer version,
 on a screen of its own: "Checking for updates...", for up to 30 seconds. B goes back to the menu
 at once; the check goes on, and choosing it again picks it up. It says when you are up to date, or
 why it could not check. When there is a newer version, it is installed there and then:
 the launcher downloads the release (over TLS), checks it against the SHA-256 GitHub gives, and
 writes its files where the zip puts them, on the drive Melee was started from, as installing by
 hand does; your settings, saves,
-account and disc images are not in it, so they stay. Then start Melee for the Wii again. A new
+account and disc images are not in it, so they stay. Then start Melee Unlocked again. A new
 version of Slippi Online comes this way: the matchmaking service only pairs players of Slippi's
 current version.
 
@@ -157,7 +157,7 @@ the port's savestates. Teams and Party are not supported yet. How it works, and 
   wired through a Wi-Fi extender or travel router with the adapter plugged into it.
 - **The character select screen** shows the connection (LAN or WiFi); a game shows the ping in its
   corner.
-- **Replays** go to `/apps/melee/slippi/replays`, written as the game runs.
+- **Replays** go to `/apps/melee-unlocked/slippi/replays`, written as the game runs.
 - **Console mirroring:** in Slippi Launcher, add the Wii under *Console Mirroring* (TCP 51441; the
   Wii announces itself on the local network).
 
@@ -180,7 +180,7 @@ differs can still trigger rollback.
 Selecting a number under **Delay frames** puts a delay setting on the online character
 select screen instead, below the connection (LAN or WiFi): 1 to 9 frames with its - and +,
 starting at 2 and kept from then on. More settings, by hand, in
-`/apps/melee/slippi/config.ini`: [docs/netplay.md](docs/netplay.md#configini).
+`/apps/melee-unlocked/slippi/config.ini`: [docs/netplay.md](docs/netplay.md#configini).
 
 ## YouGame Online (beta)
 
@@ -194,7 +194,7 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
 - **Sign-in:** **YouGame account** in the launcher shows a code on the TV ("go to ... and enter
   ..."); approve it on a phone or PC. The launcher's status lines then name the account. Without
   it, the first search shows the same code on the character select screen. The sign-in is kept in
-  `/apps/melee/slippi/yougame.json` with the account's name: keep it private. No Slippi account is
+  `/apps/melee-unlocked/slippi/yougame.json` with the account's name: keep it private. No Slippi account is
   needed.
 - **This copy to YouGame:** YouGame names no build for a Wii program, so the Wii asks as Melee
   Unlocked's self-started copies do and plays as the live Melee Unlocked release standing in for it
@@ -230,7 +230,7 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
   YouGame Ranked, Unranked and Direct, and Slippi's Unranked and Direct. YouGame's 4-player modes
   (Doubles, Friends lobbies, Squad Strike) are not on the Wii yet; Slippi's Ranked is Slippi's
   protected mode, and Teams and Party (3-4 players) are untested on the Wii.
-- **Settings** (`/apps/melee/slippi/config.ini`): `online_provider=yougame|slippi`,
+- **Settings** (`/apps/melee-unlocked/slippi/config.ini`): `online_provider=yougame|slippi`,
   `yougame_site=`, `yougame_slug=` (default `melee-unlocked`), `yougame_build=` (the program
   whose SHA-256 names this build to YouGame; default `boot.dol` beside `slippi/`),
   `yougame_system=` (the system named for the stand-in build; default `linux-x64`). Tests only:
@@ -239,7 +239,7 @@ UDP (LAN adapter or Wi-Fi): no PC in between.
 ## 20XX
 
 Make your 20XX image with [20XX Hack Pack](https://github.com/DRGN-DRC/20XX-HACK-PACK)'s own
-creator, from your NTSC 1.02 image, and put it in `/games`, `/apps/melee` or the root of the SD card
+creator, from your NTSC 1.02 image, and put it in `/games`, `/apps/melee-unlocked` or the root of the SD card
 or a USB drive (any name ending in `.iso` or `.gcm`). The launcher lists it as **20XX**: it starts
 without Slippi and keeps its own saves. Any other 1.02 mod is listed as **Modded Melee**. Up to four
 are listed.
@@ -286,7 +286,7 @@ setting on checks the image's files (about 40 s). For 20XX 5.0.2, 49 of 75 stage
 ## Cheats
 
 Your own Gecko codes for NTSC 1.02, offline, with Settings' **Cheats** on:
-`/apps/melee/codes/GALE01.gct` on the drive Melee was started from (or else `/codes/GALE01.gct`
+`/apps/melee-unlocked/codes/GALE01.gct` on the drive Melee was started from (or else `/codes/GALE01.gct`
 on the SD card or a USB drive), the file Nintendont and Dolphin use, under 512 KB.
 
 - Read: RAM writes and fills (00, 02, 04, 06, 08), if codes (20–2E), their pointer forms, base
@@ -296,7 +296,7 @@ on the SD card or a USB drive), the file Nintendont and Dolphin use, under 512 K
 
 ## Files on the SD card or USB drive
 
-All under `/apps/melee/` on the drive the Homebrew Channel starts Melee from (the SD card, or a
+All under `/apps/melee-unlocked/` on the drive the Homebrew Channel starts Melee from (the SD card, or a
 USB drive). The disc and mod images can be on either.
 
 | Path | What |

@@ -1,6 +1,6 @@
-# Melee for the Wii: copies your Slippi account (user.json, from Slippi
+# Melee Unlocked: copies your Slippi account (user.json, from Slippi
 # Launcher on this PC) to the Wii's SD card or USB drive, for Slippi Online on
-# the Wii to log in with. Started by "Copy my Slippi account (Melee).bat". Only
+# the Wii to log in with. Started by "Copy my Slippi account (Melee Unlocked).bat". Only
 # that one file is copied, and only to that drive; nothing is sent anywhere.
 param([string]$Here = '')
 $ErrorActionPreference = 'Stop'
@@ -28,7 +28,7 @@ function Describe($a) {
     return "$name ($($a.connectCode))"
 }
 
-Write-Host 'Melee for the Wii: copy your Slippi account to the Wii''s SD card or USB drive'
+Write-Host 'Melee Unlocked: copy your Slippi account to the Wii''s SD card or USB drive'
 Write-Host '(Unofficial: not made by Project Slippi or Nintendo.)'
 Write-Host ''
 
@@ -70,11 +70,11 @@ if ($accounts.Count -gt 1) {
 }
 
 # 2. The Wii's drive (an SD card or a USB drive): the Wii reads only
-#    \apps\melee at the top of the drive it starts Melee from, so the account
+#    \apps\melee-unlocked at the top of the drive it starts Melee from, so the account
 #    goes there. Where this script is counts only when it is the top of a drive
 #    (the zip extracted onto it); a folder on this PC or a folder inside the
 #    drive is not where the Wii looks.
-function Test-Card($Root) { Test-Path -LiteralPath (Join-Path $Root 'apps\melee\boot.dol') }
+function Test-Card($Root) { Test-Path -LiteralPath (Join-Path $Root 'apps\melee-unlocked\boot.dol') }
 $cards = @()
 $hereRoot = ''
 if ($Here -and (Test-Path -LiteralPath $Here)) { $hereRoot = (Resolve-Path -LiteralPath $Here).Path }
@@ -82,7 +82,7 @@ if ($hereRoot -and [IO.Path]::GetPathRoot($hereRoot) -eq $hereRoot -and (Test-Ca
     $cards += $hereRoot
 } else {
     if ($hereRoot) {
-        Write-Host "This copy of Melee for the Wii is in $hereRoot," -ForegroundColor Yellow
+        Write-Host "This copy of Melee Unlocked is in $hereRoot," -ForegroundColor Yellow
         Write-Host 'which is not the top of an SD card or USB drive: the Wii would not see an account put here.' -ForegroundColor Yellow
         Write-Host 'Looking for the Wii''s SD card or USB drive instead...'
         Write-Host ''
@@ -94,15 +94,15 @@ if ($hereRoot -and [IO.Path]::GetPathRoot($hereRoot) -eq $hereRoot -and (Test-Ca
     }
 }
 if ($cards.Count -eq 0) {
-    Stop-Copy ("No SD card or USB drive with Melee for the Wii was found.`n" +
+    Stop-Copy ("No SD card or USB drive with Melee Unlocked was found.`n" +
         "  1. Put the Wii's SD card (or USB drive) in this PC.`n" +
         "  2. Extract the release zip onto the top of it, so it has`n" +
-        "     apps\melee\boot.dol (E:\apps\melee\boot.dol, not E:\melee-wii\apps\...).`n" +
+        "     apps\melee-unlocked\boot.dol (E:\apps\melee-unlocked\boot.dol, not E:\melee-wii\apps\...).`n" +
         "  3. Run this again from that drive.")
 }
 $card = $cards[0]
 if ($cards.Count -gt 1) {
-    Write-Host 'Drives with Melee for the Wii:'
+    Write-Host 'Drives with Melee Unlocked:'
     for ($i = 0; $i -lt $cards.Count; $i++) { Write-Host "  $($i + 1). $($cards[$i])" }
     $n = Read-Host 'Type the number of the drive you start Melee from on the Wii and press Enter'
     if ($n -match '^\d+$' -and [int]$n -ge 1 -and [int]$n -le $cards.Count) { $card = $cards[[int]$n - 1] }
@@ -121,7 +121,7 @@ $bytes = [IO.File]::ReadAllBytes($pick.Path)
 if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
     $bytes = $bytes[3..($bytes.Length - 1)]
 }
-$folder = Join-Path $card 'apps\melee\slippi'
+$folder = Join-Path $card 'apps\melee-unlocked\slippi'
 $dest = Join-Path $folder 'user.json'
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
 if (Test-Path -LiteralPath $dest) {

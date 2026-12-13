@@ -41,7 +41,7 @@ const char *so_provider_refusal(SoSwitchResult res)
 {
 	switch (res) {
 	case SO_SWITCH_NO_ACCOUNT:
-		return "Slippi needs user.json in apps/melee/slippi";
+		return "Slippi needs user.json in apps/melee-unlocked/slippi";
 	case SO_SWITCH_BUSY:
 		return "Not during a match";
 	default:

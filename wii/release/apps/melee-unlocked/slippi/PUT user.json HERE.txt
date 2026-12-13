@@ -3,7 +3,7 @@ Your Slippi account goes in this folder, as user.json.
 No desktop launcher needed. Open https://slippi.gg/online/enable, sign in
 and download user.json directly into this folder. Keep it private.
 
-On Windows, "Copy my Slippi account (Melee).bat" on the top of the drive
+On Windows, "Copy my Slippi account (Melee Unlocked).bat" on the top of the drive
 can also copy your download or an existing Slippi Launcher login.
 
 By hand: copy user.json from Slippi Launcher's files into this folder.

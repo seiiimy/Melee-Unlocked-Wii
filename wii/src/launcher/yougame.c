@@ -2,7 +2,7 @@
  * sign-in by code before a game (the same sign-in Online Play asks for on its
  * first search: so_ygws.c, RFC 8628). The code shows on the TV; the player
  * approves it on a phone or PC at yougame.co/link. The sign-in is kept in
- * /apps/melee/slippi/yougame.json with the account's name. */
+ * /apps/melee-unlocked/slippi/yougame.json with the account's name. */
 
 #include "update.h"
 #include "yougame.h"

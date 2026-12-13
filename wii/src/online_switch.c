@@ -8,9 +8,9 @@
  * are unlocked (mn_80229938). As Melee Unlocked's pages:
  *   YouGame: Ranked, Unranked, Doubles, Friends, Squad Strike (options 0-4,
  *            Doubles on option 2 and Friends on 3);
- *   Slippi:  Slippi Direct, Slippi Unranked, Slippi Teams, Slippi Party
- *            (options 1-4, Ranked's option 0 locked: four rows; Direct's
- *            label on option 1 and Unranked's on 2).
+ *   Slippi:  Slippi Unranked, Slippi Direct, Slippi Teams, Slippi Party
+ *            (options 1-4, Ranked's option 0 locked: four rows; Unranked's
+ *            label on option 1 and Direct's on 2).
  * A row's press is its option's (Friends and Slippi Direct are Direct,
  * whichever option shows them): the hovered option is set to it before the
  * screen's own code sees the A. Rows the Wii can't play yet (YouGame's
@@ -127,25 +127,25 @@ static const u32 OPT_OFF[OPTS] = { 0xF2640u, 0xF3C40u, 0x6EC0u, 0x16C0u, 0x20u }
 enum { SHOW_RANKED, SHOW_UNRANKED, SHOW_DOUBLES, SHOW_FRIENDS, SHOW_SQUAD, SHOW_SLP_DIRECT, SHOW_SLP_TEAMS,
        SHOW_SLP_PARTY };
 static const u8 PAGE_SHOW[2][OPTS] = {
-    /* Slippi */ { SHOW_RANKED, SHOW_SLP_DIRECT, SHOW_UNRANKED, SHOW_SLP_TEAMS, SHOW_SLP_PARTY },
+    /* Slippi */ { SHOW_RANKED, SHOW_UNRANKED, SHOW_SLP_DIRECT, SHOW_SLP_TEAMS, SHOW_SLP_PARTY },
     /* YouGame */ { SHOW_RANKED, SHOW_UNRANKED, SHOW_DOUBLES, SHOW_FRIENDS, SHOW_SQUAD },
 };
 static const u8 PAGE_DOES[2][OPTS] = {
-    /* Slippi */ { OPT_RANKED, OPT_DIRECT, OPT_UNRANKED, OPT_TEAMS, OPT_PARTY },
+    /* Slippi */ { OPT_RANKED, OPT_UNRANKED, OPT_DIRECT, OPT_TEAMS, OPT_PARTY },
     /* YouGame: Ranked is the codeset's own Ranked (its GameSetup between games), as Melee Unlocked's */
     /* YouGame */ { OPT_RANKED, OPT_UNRANKED, OPT_TEAMS, OPT_DIRECT, OPT_PARTY },
 };
 static const u8 PAGE_LOCK[2] = { 0x01, 0x00 }; /* mn_80229938's mask: Slippi's page has no Ranked */
 /* Z: the option the cursor goes to on the other page, Melee Unlocked's
- * pages_partner: Unranked and Unranked (the second row of both pages),
+ * pages_partner: Unranked and Unranked,
  * YouGame Ranked and Slippi Direct, Friends and Doubles to Slippi Teams (and
  * Teams back to Doubles), Squad Strike and Slippi Party */
 static const u8 TURN_TO[2][OPTS] = {
-    /* from Slippi's (options 1 Direct, 2 Unranked, 3 Teams, 4 Party) to
+    /* from Slippi's (options 1 Unranked, 2 Direct, 3 Teams, 4 Party) to
      * YouGame's (0 Ranked, 1 Unranked, 2 Doubles, 3 Friends, 4 Squad Strike) */
-    { 1, 0, 1, 2, 4 },
+    { 1, 1, 0, 2, 4 },
     /* from YouGame's to Slippi's */
-    { 1, 2, 3, 3, 4 },
+    { 2, 1, 3, 3, 4 },
 };
 
 #define SETTLE_FRAMES 30  /* after a page turn: no Z or slider for half a second */
@@ -1199,7 +1199,7 @@ void melee_wii_online_switch_frame(void)
             lbAudioAx_80024030(0);
             notice(row_notice(page, opt));
         } else if (PAGE_DOES[page][opt] != opt) {
-            MAIN_MENU_HOVERED = PAGE_DOES[page][opt]; /* Friends, Slippi Direct, Unranked: their option's press */
+            MAIN_MENU_HOVERED = PAGE_DOES[page][opt]; /* Friends and Doubles: their option's press */
         }
     }
     paint(page, unranked);

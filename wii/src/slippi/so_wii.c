@@ -347,13 +347,19 @@ int so_wii_start(const SoWiiSettings* settings)
         /* wii/src/hud.c and main.c: each part only when its switch is on */
         void melee_wii_hud_enable(int mask) __attribute__((weak));
         void melee_wii_dev_tag_patch(void) __attribute__((weak));
-        int mask = (settings->dev_tag ? 1 : 0) | (settings->css_code ? 2 : 0) |
+        /* Player tags (DEV tag) stay off on the Wii: with them on, real Wiis crashed at every game
+         * start (MtnDewBatman and Seimy 12-11; a player 12-13, DSI in lbHeap_80015F3C on each YouGame
+         * start, none with them off). Dolphin never showed it. Back once it is fixed on hardware. */
+        const int dev_tag = 0;
+        if (settings->dev_tag)
+            so_log("wii: Player tags are switched off on the Wii for now (a crash at game start)");
+        int mask = (dev_tag ? 1 : 0) | (settings->css_code ? 2 : 0) |
                    (settings->online && settings->net_overlay ? 4 : 0);
         if (melee_wii_hud_enable != NULL)
             melee_wii_hud_enable(mask);
-        if (settings->dev_tag && melee_wii_dev_tag_patch != NULL)
+        if (dev_tag && melee_wii_dev_tag_patch != NULL)
             melee_wii_dev_tag_patch();
-        so_log("wii: DEV tag %s, character select code %s, network overlay %s", settings->dev_tag ? "on" : "off",
+        so_log("wii: DEV tag %s, character select code %s, network overlay %s", dev_tag ? "on" : "off",
                settings->css_code ? "on" : "off", mask & 4 ? "on" : "off");
     }
     s_local_badge = local_badge();

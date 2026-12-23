@@ -133,6 +133,10 @@ typedef struct {
 	char yg_slug[48];	/* yougame_slug= */
 	char yg_version[32];	/* this copy's version, sent as copy_version */
 	char yg_build_path[64];	/* the program, whose SHA-256 names this build */
+	char yg_system[24];	/* yougame_system= the system named for the stand-in build (default linux-x64) */
+	u8 yg_guest;
+	char yg_compat[40];	/* yougame_compat= (tests): a room key of their own, so a test meets nobody else */	/* yougame_guest=1 (tests): no sign-in, an anonymous ticket */
+	u8 yg_ranked;	/* this search is YouGame Ranked (so_client_set_yg_ranked); not a setting */
 	char yg_build_sha[65];	/* yougame_build_sha= (tests: instead of hashing) */
 } SoConfig;
 
@@ -152,9 +156,7 @@ void so_config_defaults(SoConfig *config);
  * connection gets the wired profile. */
 void so_config_apply_link(SoConfig *config, int detected);
 
-/* The input delay that goes with a connection and a round trip to the
- * opponent: on Wi-Fi 3 frames up to 50 ms, 4 up to 100 and 5 over; wired,
- * one fewer each. */
+/* Measured wired RTT up to 20 ms: one frame. Otherwise two. */
 u8 so_config_auto_delay(int wifi, u32 ping_ms);
 /* Applies config.ini text; unknown keys and bad values are logged and
  * skipped. Comment lines start with '#' or ';' (connect codes contain '#',

@@ -1,4 +1,4 @@
-/* The launcher's settings (wii/src/launcher.c): sd:/apps/melee/settings.ini,
+/* The launcher's settings (wii/src/launcher.c): sd:/apps/melee-unlocked/settings.ini,
  * "key=value" lines. */
 
 #include "launcher.h"
@@ -17,7 +17,7 @@ static const struct {
     K(mode),     K(skip),     K(controller_fix), K(pal),    K(mods),
     K(stages),   K(gameplay), K(screen),         K(safety), K(cheats),
     K(replays),  K(console),  K(xx_menu),       K(diagnostics),
-    K(offline_record), K(lag_reduction), K(provider),
+    K(offline_record), K(lag_reduction), K(provider), K(early_inputs), K(fast_poll), { "net_overlay2", offsetof(LauncherSettings, net_overlay) }, K(auto_update), K(dev_tag), K(taunt_emoji), K(css_code), K(game_from), K(channel),
 #undef K
 };
 
@@ -28,6 +28,9 @@ void launcher_settings_default(LauncherSettings* s)
     s->replays = 1;
     s->console = 1;
     s->screen = LAUNCH_SCREEN_AUTO;
+    s->auto_update = 1;
+    s->channel = 1;
+    s->taunt_emoji = 1;
 }
 
 static int clamp(int v, int lo, int hi)
@@ -65,6 +68,14 @@ int launcher_settings_load(LauncherSettings* s, const char* path)
     s->mode = clamp(s->mode, LAUNCH_MELEE, LAUNCH_MOD);
     s->controller_fix = clamp(s->controller_fix, 0, 2);
     s->lag_reduction = clamp(s->lag_reduction, 0, 2);
+    s->fast_poll = s->fast_poll != 0;
+    s->early_inputs = s->early_inputs != 0;
+    s->net_overlay = s->net_overlay != 0;
+    s->auto_update = s->auto_update != 0;
+    s->channel = s->channel != 0;
+    s->dev_tag = s->dev_tag != 0;
+    s->taunt_emoji = s->taunt_emoji != 0;
+    s->css_code = s->css_code != 0;
     s->pal = s->pal != 0;
     s->mods = clamp(s->mods, 0, 3);
     s->stages = clamp(s->stages, 0, 2);
@@ -79,6 +90,7 @@ int launcher_settings_load(LauncherSettings* s, const char* path)
     s->offline_record = s->offline_record != 0;
     s->diagnostics = s->diagnostics != 0;
     s->provider = s->provider == 1;
+    s->game_from = s->game_from == 1;
     return 0;
 }
 

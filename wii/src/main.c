@@ -1,3 +1,5 @@
+#include <strings.h>
+#include <dirent.h>
 /* The program's start: the console's services (wiilib's platform layer over
  * libogc), then the game's own main (gm/gmmain.c, built as melee_main) */
 
@@ -6,6 +8,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <malloc.h>
 #include <string.h>
 
 #include <gccore.h>
@@ -64,14 +67,63 @@ extern u32 __melee_island_start[];
 extern u32 __melee_island_end[];
 static u32* s_island = __melee_island_start;
 
+/* MetroTRK's TRK_flush_cache, which Slippi's bootloader (its online boot
+ * code at 80375380) calls by address after writing each code of the codeset
+ * into the game: kept, a jump to the port's flush, and never given out (1.2.51:
+ * the island's contents there ran instead, and moved by Player tags' veneers,
+ * crashed real Wiis at the game's start) */
+#define TRK_FLUSH_CACHE 0x80328F50u
+#define TRK_FLUSH_KEPT 32u
+static int s_trk_flush_made;
+
+static void trk_flush_cache(void* address, u32 size)
+{
+    DCFlushRange(address, size);
+    ICInvalidateRange(address, size);
+}
+
+static int trk_flush_in_island(void)
+{
+    return TRK_FLUSH_CACHE >= (u32) __melee_island_start &&
+           TRK_FLUSH_CACHE + TRK_FLUSH_KEPT <= (u32) __melee_island_end;
+}
+
+static void trk_flush_make(void)
+{
+    s_trk_flush_made = 1;
+    if (!trk_flush_in_island()) {
+        return;
+    }
+    volatile u32* v = (volatile u32*) TRK_FLUSH_CACHE;
+    u32 t = (u32) trk_flush_cache;
+    v[0] = 0x3D800000 | (((t + 0x8000) >> 16) & 0xFFFF); /* lis r12, t@ha */
+    v[1] = 0x398C0000 | (t & 0xFFFF);                    /* addi r12, r12, t@l */
+    v[2] = 0x7D8903A6;                                   /* mtctr r12 */
+    v[3] = 0x4E800420;                                   /* bctr */
+    DCFlushRange((void*) TRK_FLUSH_CACHE, TRK_FLUSH_KEPT);
+    ICInvalidateRange((void*) TRK_FLUSH_CACHE, TRK_FLUSH_KEPT);
+}
+
+/* the island's room before TRK_flush_cache from `from` (fused.c), 0 past it */
+unsigned int melee_wii_island_before_kept(unsigned int from)
+{
+    return trk_flush_in_island() && from < TRK_FLUSH_CACHE ? TRK_FLUSH_CACHE - from : 0;
+}
+
 void* melee_wii_island_alloc(u32 size)
 {
-    u32* p = s_island;
+    u8* p = (u8*) s_island;
+    if (!s_trk_flush_made) {
+        trk_flush_make();
+    }
     size = (size + 3) & ~3u;
-    if ((u8*) p + size > (u8*) __melee_island_end) {
+    if (trk_flush_in_island() && (u32) p < TRK_FLUSH_CACHE + TRK_FLUSH_KEPT && (u32) p + size > TRK_FLUSH_CACHE) {
+        p = (u8*) (TRK_FLUSH_CACHE + TRK_FLUSH_KEPT); /* (the room before it left for fused.c) */
+    }
+    if (p + size > (u8*) __melee_island_end) {
         return NULL;
     }
-    s_island = (u32*) ((u8*) p + size);
+    s_island = (u32*) (p + size);
     return p;
 }
 
@@ -319,6 +371,23 @@ static int site_vanilla(const u32* orig, u32 site, u32 bytes)
     return !s_mod_loaded || orig == NULL || memcmp(orig, (const void*) site, bytes) == 0;
 }
 
+/* hud.c: the DEV tag's two calls in the name tags' step. Patched only when
+ * Settings' DEV tag is on (MtnDewBatman and Seimy 12-11: a crash at every
+ * game start on a real Wii since the build that added them) */
+void melee_wii_tag_coords(void);
+void melee_wii_tag_screen(void);
+
+void melee_wii_dev_tag_patch(void)
+{
+    for (const MeleePatch* p = melee_call_table; p->site != 0; p++) {
+        if (p->target == (void*) melee_wii_tag_coords || p->target == (void*) melee_wii_tag_screen) {
+            put_branch(p->site, p->target, 1);
+            DCFlushRange((void*) (p->site & ~31u), 32);
+            ICInvalidateRange((void*) (p->site & ~31u), 32);
+        }
+    }
+}
+
 /* The port's changes to the game's code: the SDK functions it replaces jump
  * to its own, and the calls it takes over */
 static void image_patch(void)
@@ -345,6 +414,9 @@ static void image_patch(void)
     }
     i = 0;
     for (const MeleePatch* p = melee_call_table; p->site != 0; p++, i++) {
+        if (p->target == (void*) melee_wii_tag_coords || p->target == (void*) melee_wii_tag_screen) {
+            continue; /* the DEV tag's: only when it is on (melee_wii_dev_tag_patch) */
+        }
         if (!site_vanilla(s_call_orig ? &s_call_orig[i] : NULL, p->site, 4)) {
             kept++;
             continue;
@@ -446,7 +518,16 @@ void melee_wii_log_point(void)
     u32 msr;
     __asm__ volatile("mfmsr %0" : "=r"(msr));
     if (s_log_sync && (msr & 0x8000) && LWP_GetSelf() == s_main_thread) {
+        u64 start = gettime();
+        u32 ms;
         wl_platform_log_flush();
+        ms = diff_msec(start, gettime());
+        if (ms > 250) {
+            /* a slow card (or IOS busy): the game is not held up by its
+             * lines again; the log's own thread writes them */
+            s_log_sync = 0;
+            WL_LOG_W("melee", "log: a write to the card took %u ms: the start's lines are written once a second", (unsigned) ms);
+        }
     }
 }
 
@@ -477,6 +558,9 @@ static int s_have_loader_stub;
 
 void AIStopDMA(void);
 void melee_wii_dvd_stop(void);
+void melee_wii_gca_stop(void); /* gcadapter.c */
+int melee_wii_gca_used(void);
+int mu_lan_active(void) __attribute__((weak));
 void so_socket_close(void) __attribute__((weak));
 
 static void keep_loader_stub(void)
@@ -487,7 +571,7 @@ static void keep_loader_stub(void)
     }
 }
 
-/* Tests (sd:/apps/melee/exittest): a loader's stub as the Homebrew Channel
+/* Tests (sd:/apps/melee-unlocked/exittest): a loader's stub as the Homebrew Channel
  * leaves one, here a branch to itself, and the reset button's exit 20 s on,
  * from the watcher's thread as the button's: where the CPU ends up (Dolphin's
  * debugger, dolphin_run.py --backtrace) shows whether the exit gets to it */
@@ -530,12 +614,144 @@ static void before_exit(void)
         so_socket_close();
     }
     melee_wii_wc24_resume();
+    melee_wii_gca_stop();
     melee_wii_dvd_stop();
     if (s_have_loader_stub && memcmp((const void*) LOADER_STUB, s_loader_stub, LOADER_STUB_SIZE) != 0) {
         WL_LOG_W("melee", "the loader's stub was written over: put back");
         memcpy((void*) LOADER_STUB, s_loader_stub, LOADER_STUB_SIZE);
         DCFlushRange((void*) LOADER_STUB, LOADER_STUB_SIZE);
         ICInvalidateRange((void*) LOADER_STUB, LOADER_STUB_SIZE);
+    }
+}
+
+/* ---- another version's program (owner 12-11: the launcher's Versions) --------------------------
+ * A DOL (another release's apps/melee-unlocked/boot.dol, read into memory) started in place of this one,
+ * this one's launcher staying installed: the system shut down as for leaving to the loader, then a
+ * small copier, put where no DOL loads (0x80003400, under the game's image), puts the DOL's
+ * sections in place, clears its bss and jumps to its entry. The loader's stub at 0x80001800 is kept,
+ * so that program's own exit goes back to the Homebrew Channel. */
+#define RUN_STUB_AT 0x80003400u
+#define RUN_STUB_SIZE 0x400u
+#define RUN_STUB_ROOM 0x800u /* the copier and its stack, up to 0x80003c00 */
+
+/* The copier: position independent (no calls, no globals; only relative branches), copied to
+ * RUN_STUB_AT and run there with interrupts off */
+__attribute__((noinline, optimize("O2", "no-tree-loop-distribute-patterns"))) static void
+run_stub(const volatile u32* dol)
+{
+    for (u32 i = 0; i < 18; i++) {
+        u32 off = dol[i], addr = dol[18 + i], size = dol[36 + i];
+        const volatile u8* src = (const volatile u8*) dol + off;
+        volatile u8* dst = (volatile u8*) addr;
+        if (size == 0) {
+            continue;
+        }
+        for (u32 k = 0; k < size; k++) {
+            dst[k] = src[k];
+        }
+        for (u32 k = 0; k < size + 32; k += 32) {
+            __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0" : : "r"(addr + k) : "memory");
+        }
+    }
+    {
+        volatile u8* bss = (volatile u8*) dol[54];
+        u32 size = dol[55];
+        for (u32 k = 0; k < size; k++) {
+            bss[k] = 0;
+        }
+        for (u32 k = 0; k < size + 32; k += 32) {
+            __asm__ volatile("dcbst 0,%0" : : "r"(dol[54] + k) : "memory");
+        }
+    }
+    __asm__ volatile("sync; isync; mtctr %0; bctr" : : "r"(dol[56]) : "memory");
+    for (;;) {
+    }
+}
+
+static int run_overlaps(u32 a, u32 alen, u32 b, u32 blen)
+{
+    return alen != 0 && blen != 0 && a < b + blen && b < a + alen;
+}
+
+static int run_mapped(u32 addr, u32 size)
+{
+    return (addr >= 0x80003100u && addr + size <= 0x81800000u) || (addr >= 0x90000000u && addr + size <= 0x93300000u);
+}
+
+/* The DOL's sections and bss against [at, at+len): 1 when any is over it */
+static int run_hits(const u32* h, u32 at, u32 len)
+{
+    for (int i = 0; i < 18; i++) {
+        if (run_overlaps(h[18 + i], h[36 + i], at, len)) {
+            return 1;
+        }
+    }
+    return run_overlaps(h[54], h[55], at, len);
+}
+
+/* Returns only when the DOL can't be started (`why` says why) */
+int melee_wii_run_dol(const u8* dol, u32 len, char* why, int why_size)
+{
+    const u32* h = (const u32*) dol;
+    u8* copy = NULL;
+    u32 level;
+    if (len < 0x100) {
+        snprintf(why, why_size, "The program file is too small");
+        return -1;
+    }
+    for (int i = 0; i < 18; i++) {
+        if (h[36 + i] != 0 && (h[i] + h[36 + i] > len || !run_mapped(h[18 + i], h[36 + i]))) {
+            snprintf(why, why_size, "The program file's section %d is not one a Wii can load", i);
+            return -1;
+        }
+    }
+    if ((h[55] != 0 && !run_mapped(h[54], h[55])) || h[56] < 0x80003100u || h[56] >= 0x81800000u ||
+        run_hits(h, RUN_STUB_AT, RUN_STUB_ROOM))
+    {
+        snprintf(why, why_size, "The program file loads where this launcher can't start it");
+        return -1;
+    }
+    /* the file where none of its sections goes */
+    if (run_hits(h, (u32) dol, len)) {
+        for (int tries = 0; tries < 4 && copy == NULL; tries++) {
+            u8* p = (u8*) memalign(32, len);
+            if (p != NULL && run_hits(h, (u32) p, len)) {
+                continue; /* (kept, so the next one lands elsewhere) */
+            }
+            copy = p;
+        }
+        if (copy == NULL) {
+            snprintf(why, why_size, "No room in memory to start it");
+            return -1;
+        }
+        memcpy(copy, dol, len);
+        dol = copy;
+    }
+    DCFlushRange((void*) dol, len);
+    WL_LOG_I("melee", "starting another version's program (%u bytes, entry %08x)", (unsigned) len,
+             (unsigned) ((const u32*) dol)[56]);
+    /* as leaving to the loader (system_wii.c wl_platform_exit), without the jump */
+    before_exit();
+    VIDEO_SetBlack(true);
+    VIDEO_Flush();
+    VIDEO_WaitVSync();
+    wl_platform_log_flush();
+    wl_platform_log_shutdown();
+    _fcloseall_r(_REENT);
+    wl_platform_fs_unmount(WL_DEVICE_SD);
+    wl_platform_fs_unmount(WL_DEVICE_USB);
+    if (melee_wii_gca_used() && (mu_lan_active == NULL || !mu_lan_active())) {
+        USB_Deinitialize(); /* (IOS stays as it is for the next program, which opens the adapter again) */
+    }
+    SYS_ResetSystem(SYS_SHUTDOWN, 0, 0);
+    level = IRQ_Disable();
+    (void) level;
+    memcpy((void*) RUN_STUB_AT, (const void*) run_stub, RUN_STUB_SIZE);
+    DCFlushRange((void*) RUN_STUB_AT, RUN_STUB_SIZE);
+    ICInvalidateRange((void*) RUN_STUB_AT, RUN_STUB_SIZE);
+    /* on a stack of its own, in the copier's place too (the thread's own may be under a section) */
+    __asm__ volatile("mr 3,%0; lis 1,0x8000; ori 1,1,0x3bf0; mtctr %1; bctrl" : : "r"(dol), "r"(RUN_STUB_AT) : "r3", "memory");
+    for (;;) {
     }
 }
 
@@ -570,14 +786,14 @@ static void gx_reset(void)
     }
 }
 
-/* The port's own folder: apps/melee on the drive the Homebrew Channel
- * started it from (argv[0]: "usb:/apps/melee/boot.dol"), else on the SD card,
+/* The port's own folder: apps/melee-unlocked on the drive the Homebrew Channel
+ * started it from (argv[0]: "usb:/apps/melee-unlocked/boot.dol"), else on the SD card,
  * else on a USB drive that has it (a loader that passes no path). Its
  * settings, Slippi's folder and account, saves, codes and logs are there. */
 static char s_drive[8] = "sd:/";
-static char s_app_dir[24] = "sd:/apps/melee";
-static char s_slippi_dir[32] = "sd:/apps/melee/slippi";
-static char s_settings[40] = "sd:/apps/melee/settings.ini";
+static char s_app_dir[48] = "sd:/apps/melee-unlocked";
+static char s_slippi_dir[64] = "sd:/apps/melee-unlocked/slippi";
+static char s_settings[72] = "sd:/apps/melee-unlocked/settings.ini";
 
 const char* melee_wii_drive_root(void)
 {
@@ -605,25 +821,210 @@ const char* melee_wii_drive_name(void)
     return strncmp(s_drive, "usb:", 4) == 0 ? "USB drive" : "SD card";
 }
 
+static int s_from_legacy; /* started from apps/melee (MU 1.2.43 and before shared Wize's folder) */
+static int s_migrating;   /* this start installs Melee Unlocked into its own folder, then runs it */
+static char s_legacy_dir[32];
+
+int melee_wii_migrating(void)
+{
+    return s_migrating;
+}
+
 static void pick_app_dir(int argc, char** argv)
 {
     const char* path = argc > 0 && argv != NULL && argv[0] != NULL ? argv[0] : "";
+    /* (tests: Dolphin passes no path; sd:/apps/melee/legacytest stands in for a start from there) */
+    if (path[0] == '\0' && wl_platform_fs_exists("sd:/apps/melee/legacytest")) {
+        path = "sd:/apps/melee/boot.dol";
+    }
+    if (strstr(path, "/apps/melee/") != NULL) {
+        s_from_legacy = 1;
+        snprintf(s_legacy_dir, sizeof(s_legacy_dir), "%sapps/melee", strncmp(path, "usb:", 4) == 0 ? "usb:/" : "sd:/");
+    }
     int from_usb = strncmp(path, "usb:", 4) == 0;
-    if (!from_usb && (strncmp(path, "sd:", 3) == 0 || wl_platform_fs_exists("sd:/apps/melee/boot.dol"))) {
+    if (!from_usb && (strncmp(path, "sd:", 3) == 0 || wl_platform_fs_exists("sd:/apps/melee-unlocked/boot.dol"))) {
         return;
     }
     if (wl_platform_fs_mount(WL_DEVICE_USB) != WL_OK ||
-        (!from_usb && !wl_platform_fs_exists("usb:/apps/melee/boot.dol"))) {
+        (!from_usb && !wl_platform_fs_exists("usb:/apps/melee-unlocked/boot.dol"))) {
         return;
     }
     snprintf(s_drive, sizeof(s_drive), "usb:/");
-    snprintf(s_app_dir, sizeof(s_app_dir), "%sapps/melee", s_drive);
+    snprintf(s_app_dir, sizeof(s_app_dir), "%sapps/melee-unlocked", s_drive);
     snprintf(s_slippi_dir, sizeof(s_slippi_dir), "%s/slippi", s_app_dir);
     snprintf(s_settings, sizeof(s_settings), "%s/settings.ini", s_app_dir);
 }
 
+int melee_wii_run_dol(const u8* dol, u32 len, char* why, int why_size);
+
+/* ---- the old folder (owner 12-13: "do it all for them so they don't have to unplug, just update") -----
+ * MU 1.2.43 and before lived in apps/melee, Wize's folder, and their updater can only write there. The
+ * old feed now gives them this build in apps/melee. Started from there it copies the player's accounts,
+ * settings and saves to apps/melee-unlocked (never over a file that is there), installs the current
+ * release into it with the normal checked updater, and from then on starts it straight away. The game
+ * image stays where it is: dvd.c also looks in apps/melee. */
+static int copy_small(const char* from, const char* to)
+{
+    FILE *in, *out;
+    char buf[4096];
+    size_t n;
+    int ok = 1;
+    if (wl_platform_fs_exists(to) || (in = fopen(from, "rb")) == NULL) {
+        return 0;
+    }
+    if ((out = fopen(to, "wb")) == NULL) {
+        fclose(in);
+        return 0;
+    }
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            ok = 0;
+            break;
+        }
+    }
+    fclose(in);
+    if (fclose(out) != 0 || !ok) {
+        remove(to);
+        return 0;
+    }
+    return 1;
+}
+
+static int copy_folder(const char* sub)
+{
+    char from[96], to[96], a[192], b[192];
+    int n = 0;
+    snprintf(from, sizeof from, "%s/%s", s_legacy_dir, sub);
+    snprintf(to, sizeof to, "%s/%s", s_app_dir, sub);
+    DIR* dir = opendir(from);
+    if (dir == NULL) {
+        return 0;
+    }
+    wl_platform_fs_mkdir(to);
+    struct dirent* e;
+    while ((e = readdir(dir)) != NULL) {
+        size_t len = strlen(e->d_name);
+        if (e->d_name[0] == '.' || len < 5 || len > 90 || (strcasecmp(e->d_name + len - 4, ".gci") != 0 &&
+                                                            strcasecmp(e->d_name + len - 4, ".raw") != 0)) {
+            continue;
+        }
+        snprintf(a, sizeof a, "%s/%s", from, e->d_name);
+        snprintf(b, sizeof b, "%s/%s", to, e->d_name);
+        n += copy_small(a, b);
+    }
+    closedir(dir);
+    return n;
+}
+
+/* The installed Melee Unlocked, run in place of this start. Returns only when it can't. */
+void melee_wii_run_own(void)
+{
+    char path[96], why[96];
+    snprintf(path, sizeof path, "%s/boot.dol", s_app_dir);
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        return;
+    }
+    long len = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    u8* dol = len > 0x100 && len < 16 * 1024 * 1024 ? memalign(32, (size_t) len) : NULL;
+    if (dol != NULL && fseek(f, 0, SEEK_SET) == 0 && fread(dol, 1, (size_t) len, f) == (size_t) len) {
+        fclose(f);
+        WL_LOG_I("melee", "old folder: starting %s", path);
+        wl_platform_log_flush();
+        melee_wii_run_dol(dol, (u32) len, why, sizeof why);
+        WL_LOG_W("melee", "old folder: could not start it (%s)", why);
+        free(dol);
+        return;
+    }
+    fclose(f);
+    free(dol);
+}
+
+static void legacy_move(void)
+{
+    char a[96], b[96], own[96];
+    if (!s_from_legacy) {
+        return;
+    }
+    snprintf(own, sizeof own, "%s/boot.dol", s_app_dir);
+    if (wl_platform_fs_exists(own)) {
+        melee_wii_run_own(); /* (the old tile keeps working: it starts the real one) */
+        return;
+    }
+    wl_platform_fs_mkdir(s_app_dir);
+    snprintf(a, sizeof a, "%s/slippi", s_app_dir);
+    wl_platform_fs_mkdir(a);
+    int n = 0;
+    static const char* const files[] = { "slippi/user.json", "slippi/yougame.json", "settings.ini" };
+    for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+        snprintf(a, sizeof a, "%s/%s", s_legacy_dir, files[i]);
+        snprintf(b, sizeof b, "%s/%s", s_app_dir, files[i]);
+        n += copy_small(a, b);
+    }
+    n += copy_folder("card") + copy_folder("cardslippi");
+    s_migrating = 1;
+    WL_LOG_I("melee", "old folder %s: %d files copied to %s; installing Melee Unlocked there", s_legacy_dir, n, s_app_dir);
+}
+
+void melee_wii_aram_reserve(void); /* ar.c */
+void so_platform_set_root(const char* root); /* slippi/so_platform_ogc.c */
+
+/* The Slippi files (user.json, yougame.json) in the folder picked above from the launcher's first screen on, not
+ * only once a game starts: the launcher's YouGame sign-in on a USB install went to the SD card (owner 12-15). A
+ * sign-in an earlier version left there is moved over once. */
+static void use_slippi_dir(void)
+{
+    if (strncmp(s_drive, "usb:", 4) == 0) {
+        char b[96];
+        snprintf(b, sizeof b, "%s/yougame.json", s_slippi_dir);
+        wl_platform_fs_mkdir(s_slippi_dir);
+        if (copy_small("sd:/apps/melee-unlocked/slippi/yougame.json", b)) {
+            WL_LOG_I("melee", "YouGame sign-in from the SD card copied to %s", b);
+        }
+    }
+    so_platform_set_root(s_slippi_dir);
+}
+
+/* (1.2.68) libogc's MEM1 heap stops 8 KiB short of the data after it: a guard zone (stall.c checks it) */
+extern char __Arena1Hi[];
+#define MELEE_WII_GUARD_BYTES 0x2000u
+void* __myArena1Hi = (void*) (__Arena1Hi - MELEE_WII_GUARD_BYTES);
+void melee_wii_guard_fill(void)
+{
+    volatile u32* g = (volatile u32*) (__Arena1Hi - MELEE_WII_GUARD_BYTES);
+    for (u32 i = 0; i < MELEE_WII_GUARD_BYTES / 4; i++) {
+        g[i] = 0xA55AC33Cu ^ i;
+    }
+}
+void melee_wii_guard_check(void)
+{
+    volatile u32* g = (volatile u32*) (__Arena1Hi - MELEE_WII_GUARD_BYTES);
+    u32 first = 0, last = 0, bad = 0;
+    for (u32 i = 0; i < MELEE_WII_GUARD_BYTES / 4; i++) {
+        if (g[i] != (0xA55AC33Cu ^ i)) {
+            if (bad == 0) {
+                first = i;
+            }
+            last = i;
+            bad++;
+        }
+    }
+    if (bad != 0) {
+        static u32 s_reports;
+        if (s_reports++ < 8) {
+            WL_LOG_W("melee", "memory guard: %u words written past the MEM1 heap's top, at %08x..%08x (the heap ends %08x): "
+                     "%08x %08x %08x %08x %08x %08x %08x %08x", (unsigned) bad, (unsigned) (u32) &g[first],
+                     (unsigned) (u32) &g[last] + 3, (unsigned) (u32) g, (unsigned) g[first], (unsigned) g[first + 1],
+                     (unsigned) g[first + 2], (unsigned) g[first + 3], (unsigned) g[first + 4], (unsigned) g[first + 5],
+                     (unsigned) g[first + 6], (unsigned) g[first + 7]);
+        }
+        melee_wii_guard_fill();
+    }
+}
+
 int main(int argc, char** argv)
 {
+    melee_wii_guard_fill();
     melee_wii_reserve_arena();
 
 #ifndef MELEE_ORIG_CODE
@@ -639,15 +1040,23 @@ int main(int argc, char** argv)
     wl_platform_fs_ios_init(NULL);
     wl_platform_system_init();
     wl_platform_set_exit_hook(before_exit);
+    melee_wii_aram_reserve(); /* (ar.c: the game's 16 MiB of ARAM, before anything else takes MEM2) */
     wl_platform_fs_mount(WL_DEVICE_SD);
     pick_app_dir(argc, argv);
+    use_slippi_dir();
+    if (argc > 1 && argv != NULL && argv[1] != NULL && argv[1][0] != '\0') {
+        /* (dvd.c) a loader's GameCube image for this game, e.g. RiftWii's */
+        void melee_wii_disc_prefer_path(const char* path);
+        melee_wii_disc_prefer_path(argv[1]);
+    }
     {
-        char logs[40];
+        char logs[64];
         snprintf(logs, sizeof(logs), "%s/logs", s_app_dir);
         wl_platform_log_init(logs);
     }
+    legacy_move();
     s_main_thread = LWP_GetSelf();
-    if (wl_platform_fs_exists("sd:/apps/melee/exittest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/exittest")) {
         exit_test_stub();
     }
     wl_platform_system_watch_start(16, exit_test_tick, NULL);
@@ -672,7 +1081,7 @@ int main(int argc, char** argv)
     {
         /* tests: the rollback's page tracking (mmu_track.c) */
         void melee_wii_mmu_selftest(void);
-        if (wl_platform_fs_exists("sd:/apps/melee/mmutest")) {
+        if (wl_platform_fs_exists("sd:/apps/melee-unlocked/mmutest")) {
             melee_wii_mmu_selftest();
         }
     }
@@ -686,7 +1095,7 @@ int main(int argc, char** argv)
     gx_reset();
     melee_wii_stall_start();
 #ifdef MELEE_ORIG_CODE
-    if (wl_platform_fs_exists("sd:/apps/melee/lowmemtest")) {
+    if (wl_platform_fs_exists("sd:/apps/melee-unlocked/lowmemtest")) {
         /* tests: the Wii's globals' memory written over, as IOS does, with
          * traps, after the game's code there (memcpy, the rest of
          * __fill_mem) */

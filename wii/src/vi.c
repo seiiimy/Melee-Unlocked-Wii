@@ -3,6 +3,8 @@
  * libogc's GXRModeObj are the same structure. */
 
 #include "melee_wii.h"
+#include "match_pacing.h"
+#include "frame_budget.h"
 #include "ogc_bridge.h"
 
 #include <dolphin/gx/GXStruct.h>
@@ -11,6 +13,41 @@
 
 static BOOL s_initialized;
 static volatile u32 s_retrace_count;
+static volatile MatchCadence s_submit;
+static volatile MatchRetraces s_vi;
+static volatile FrameBudget budget;
+static FrameSample preceding, misses[192];
+static volatile unsigned recorded;
+static volatile u32 missed_at, missed_open; /* the last miss: its refresh, and that its frame still runs */
+
+/* The gameplay thread and retrace interrupt share a single time line. */
+void melee_frame_phase(unsigned phase, unsigned frame, unsigned wait)
+{
+    if (!melee_pacing_active)
+        return;
+    BOOL enabled = OSDisableInterrupts();
+    u32 tick;
+    __asm__ volatile("mftb %0" : "=r"(tick));
+    budget_charge(&budget, tick);
+    /* (1.2.80) The phases of an interval always add up to one refresh: they say what ran, not how far over it
+     * went. The game is done with a missed frame when it waits for a refresh or asks for the next inputs. */
+    if (missed_open && (phase == FB_RETRACE || frame)) {
+        misses[missed_open - 1].late = tick - missed_at;
+        missed_open = 0;
+    }
+    budget.phase = phase;
+    if (frame)
+        budget.current.frame = frame;
+    if (wait)
+        budget.current.wait |= wait;
+    OSRestoreInterrupts(enabled);
+}
+
+const FrameSample* melee_frame_miss(unsigned i)
+{
+    return i < recorded ? &misses[i] : NULL;
+}
+
 static VIRetraceCallback s_pre_retrace;
 
 /* wii/src/gecko.c: the player's cheats, each frame (when there) */
@@ -77,6 +114,28 @@ static void pre_retrace(u32 count)
 {
     (void) count;
     s_retrace_count++;
+    if (melee_pacing_active) {
+        u32 now;
+        __asm__ volatile("mftb %0" : "=r"(now));
+        budget_charge(&budget, now);
+        if (s_vi.samples && s_vi.submitted == s_submit.count &&
+            recorded < sizeof(misses) / sizeof(misses[0])) {
+            /* HSD selects the next XFB at the START of the interval.
+             * Report the work leading up to that decision, not work
+             * performed after the missed deadline. The first interval
+             * has only a partial lead-in from pacing_start. */
+            preceding.interval = s_vi.samples;
+            preceding.late = 0;
+            misses[recorded++] = preceding;
+            if (!missed_open) {
+                missed_at = now;
+                missed_open = recorded;
+            }
+        }
+        preceding = budget.current;
+        budget_reset_interval(&budget);
+        retrace_record(&s_vi, now, s_submit.count);
+    }
     if (melee_wii_gecko_frame != NULL) {
         melee_wii_gecko_frame();
     }
@@ -134,15 +193,23 @@ static u32 tv_mode_for_wii(u32 tv_mode)
     }
 }
 
+/* wii/src/hud.c: the DEV tag, the character select's egg, the network panel */
+void melee_wii_hud_paint(void* fb) __attribute__((weak));
+void melee_wii_hud_mode(int fb_width, int xfb_height) __attribute__((weak));
+
 void VIConfigure(GXRenderModeObj* rm)
 {
     GXRenderModeObj mode = *rm;
+    if (melee_wii_hud_mode != NULL) {
+        melee_wii_hud_mode(rm->fbWidth, rm->xfbHeight);
+    }
     mode.viTVmode = tv_mode_for_wii(mode.viTVmode);
     if (CONF_GetAspectRatio() == 1) {
         mode.viWidth = 704;
         mode.viXOrigin = (720 - 704) / 2;
     }
     VIDEO_Configure(&mode);
+    { void wl_platform_note_video_ready(void); wl_platform_note_video_ready(); }
 }
 
 void VIFlush(void)
@@ -150,8 +217,62 @@ void VIFlush(void)
     VIDEO_Flush();
 }
 
+volatile int melee_pacing_active;
+volatile MatchCadence melee_audio_cadence;
+
+int melee_wii_match_active(void)
+{
+    return melee_pacing_active;
+}
+
+void melee_wii_pacing_start(void)
+{
+    melee_pacing_active = 0;
+    recorded = 0;
+    missed_open = 0;
+    budget = (FrameBudget){0};
+    u32 tick;
+    __asm__ volatile("mftb %0" : "=r"(tick));
+    budget.last = tick;
+    s_submit = (MatchCadence){0};
+    s_vi = (MatchRetraces){0};
+    melee_audio_cadence = (MatchCadence){0};
+    melee_pacing_active = 1;
+}
+
+void melee_wii_pacing_finish(u32* out)
+{
+    melee_pacing_active = 0;
+    out[0] = s_submit.count;
+    out[1] = s_submit.late;
+    out[2] = s_submit.worst;
+    out[3] = melee_audio_cadence.count;
+    out[4] = melee_audio_cadence.late;
+    out[5] = melee_audio_cadence.worst;
+    out[6] = s_vi.samples ? s_vi.samples - 1 : 0;
+    out[7] = s_vi.ticks ? (u32)(((u64)out[6] * 60750000000ULL + s_vi.ticks / 2) / s_vi.ticks) : 0;
+    out[8] = s_vi.late;
+    out[9] = s_vi.empty;
+    out[10] = s_vi.multiple;
+    out[11] = s_vi.longest;
+    u64 steady_ticks = s_vi.ticks - s_vi.startup_ticks;
+    out[12] = out[6] > 120 && steady_ticks ?
+        (u32)(((u64)(out[6] - 120) * 60750000000ULL + steady_ticks / 2) / steady_ticks) : 0;
+    out[13] = s_vi.startup_empty;
+    out[14] = s_vi.startup_short;
+    out[15] = s_vi.short_intervals - s_vi.startup_short;
+    out[16] = s_vi.steady_late;
+}
+
 void VISetNextFrameBuffer(void* fb)
 {
+    if (melee_wii_hud_paint != NULL) {
+        unsigned interrupted = budget.phase;
+        melee_frame_phase(FB_HUD, 0, 0);
+        melee_wii_hud_paint(fb);
+        melee_frame_phase(interrupted, 0, 0);
+    }
+    cadence_sample(&s_submit, 20);
     VIDEO_SetNextFramebuffer(fb);
     melee_wii_stall_frame();
 }
@@ -164,7 +285,9 @@ void VISetBlack(BOOL black)
 void VIWaitForRetrace(void)
 {
     melee_wii_wait_begin(MELEE_WII_WAIT_RETRACE, NULL, __builtin_frame_address(0));
+    melee_frame_phase(FB_RETRACE, 0, 0);
     VIDEO_WaitVSync();
+    melee_frame_phase(FB_OTHER, 0, 0);
     melee_wii_wait_end();
 }
 

@@ -91,9 +91,12 @@ static void from_dsp(u16* field, u32 offset)
     (AX_SYNC_FLAG_COPYLOOP | AX_SYNC_FLAG_COPYLOOPADDR |                       \
      AX_SYNC_FLAG_COPYENDADDR | AX_SYNC_FLAG_COPYCURADDR)
 
+void melee_wii_ax_check_stacks(void);
+
 void __AXSyncPBs(u32 lessDspCycles)
 {
     static BOOL s_running;
+    melee_wii_ax_check_stacks(); /* (1.2.66: a stray write into a voice list is cut off, not walked into) */
     for (u32 priority = 1; priority < AX_PRIORITY_STACKS; priority++) {
         for (AXVPB* p = __AXGetStackHead(priority); p != NULL; p = p->next) {
             if ((p->sync & AX_SYNC_FLAG_COPYADDR) && (p->sync & SYNC_ADDR_FIELDS)) {
@@ -115,12 +118,33 @@ void __AXSyncPBs(u32 lessDspCycles)
     u32 offset, limit;
 
     AXPB* pbs = __AXGetPBs();
+    static u32 s_stopped;
     for (int i = 0; i < AX_MAX_VOICES; i++) {
         AXPBADDR* addr = &pbs[i].addr;
         if (units(addr->format, base, &offset, &limit)) {
             to_dsp(&addr->loopAddressHi, offset, limit);
             to_dsp(&addr->endAddressHi, offset, limit);
             to_dsp(&addr->currentAddressHi, offset, limit);
+        }
+        /* (1.2.53) a running voice must read inside the game's ARAM: anything else is a physical
+         * address the DSP would read, which on the Wii can lock up the whole console */
+        if (pbs[i].state != 0) {
+            BOOL ok = units(addr->format, base, &offset, &limit);
+            u32 cur = get(&addr->currentAddressHi), end = get(&addr->endAddressHi),
+                loop = get(&addr->loopAddressHi);
+            if (ok) {
+                ok = cur >= offset && cur <= offset + limit && end >= offset && end <= offset + limit &&
+                     (!addr->loopFlag || (loop >= offset && loop <= offset + limit));
+            }
+            if (!ok) {
+                pbs[i].state = 0;
+                if (s_stopped++ < 16) {
+                    OSReport("AX: voice %d stopped: its samples are outside ARAM (format %04x, loop %u at %08x, "
+                             "end %08x, current %08x)\n",
+                             i, (unsigned) addr->format, (unsigned) addr->loopFlag, (unsigned) loop, (unsigned) end,
+                             (unsigned) cur);
+                }
+            }
         }
     }
     for (u32 priority = 0; priority < 32; priority++) {
@@ -200,8 +224,37 @@ void melee_wii_audio_release(void)
  *   where the block would play twice; the service after sets the real
  *   next block over it when it comes in time. */
 static u32 s_serviced, s_guarded, s_silent;
+static void melee_wii_audio_guard_silence(void);
 
+/* AXOut.c (MELEE_WII_AX_DEFER) */
+extern int melee_wii_ax_defer;
+extern unsigned int melee_wii_ax_deferred, melee_wii_ax_skipped, melee_wii_ax_late;
+void melee_wii_ax_run_deferred(void);
+#define DSPCSR_DSPINT 0x0080
+
+/* 1.2.51: guard, between and inside the steps of one (every ~0.5 ms): a
+ * block's interrupt pending is handled there and then, the game's sound
+ * callbacks left for the savestate's end (AXOut.c), so the DSP starts on the
+ * next block at once. Handled only at the end, up to 5 ms late, the DSP was
+ * not done when the block after began, and AX played the same block twice
+ * (the metallic sound of rollback games, 12-13). */
 void melee_wii_audio_guard(void)
+{
+    if (s_hold_depth == 0 && !s_swapped && (AI_REGS[AI_DSPCSR] & (AI_DSPCSR_AIDINT | DSPCSR_DSPINT))) {
+        BOOL level = OSDisableInterrupts();
+        melee_wii_ax_defer = 1;
+        u32 ran = (u32) melee_wii_irq_service_audio();
+        melee_wii_ax_defer = 0;
+        OSRestoreInterrupts(level);
+        if (ran) {
+            s_guarded++;
+            return;
+        }
+    }
+    melee_wii_audio_guard_silence();
+}
+
+static void melee_wii_audio_guard_silence(void)
 {
     u16 len = AI_REGS[AI_LEN];
     if (s_hold_depth != 0 || s_swapped || !(AI_REGS[AI_DSPCSR] & AI_DSPCSR_AIDINT)) {
@@ -214,7 +267,6 @@ void melee_wii_audio_guard(void)
         AI_REGS[AI_START_HI] = (s_held_hi & 0xE000) | (pa >> 16);
         AI_REGS[AI_START_LO] = (s_held_lo & 0x001F) | (pa & 0xFFE0);
         s_swapped = TRUE;
-        s_guarded++;
     }
 }
 
@@ -224,6 +276,7 @@ void melee_wii_audio_service(void)
         return;
     }
     s_serviced += (u32) melee_wii_irq_service_audio();
+    melee_wii_ax_run_deferred(); /* (the game's sound callbacks of the frames handled inside) */
     if (s_swapped) {
         /* (AX's handler sets the next block over the silence; when it has
          * not, the DSP's frame not yet done, silence stays: the block that
@@ -234,6 +287,15 @@ void melee_wii_audio_service(void)
         }
         s_swapped = FALSE;
     }
+}
+
+/* the audio's blocks played twice (the DSP late: AXOut.c), frames handled
+ * inside a savestate or load, and those whose callbacks were dropped */
+void melee_wii_audio_counts2(unsigned int* late, unsigned int* inside, unsigned int* dropped)
+{
+    *late = melee_wii_ax_late;
+    *inside = melee_wii_ax_deferred;
+    *dropped = melee_wii_ax_skipped;
 }
 
 void melee_wii_audio_counts(unsigned int* serviced, unsigned int* guarded, unsigned int* silent)

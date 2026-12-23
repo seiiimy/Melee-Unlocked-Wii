@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <gccore.h>
 #include <ogc/cond.h>
+#include <ogc/irq.h>
 #include <malloc.h>
 #include <ogc/isfs.h>
 #include <ogc/lwp_watchdog.h>
@@ -38,7 +39,7 @@ volatile u32 so_timer_failures;
 
 static u32 s_random = 0x2545F491;
 static char s_status[32];
-static char s_root[96] = "sd:/apps/melee/slippi";
+static char s_root[96] = "sd:/apps/melee-unlocked/slippi";
 static mutex_t s_fs_lock = LWP_MUTEX_NULL;
 
 /* Where the client's files are ("/slippi/..." in its paths): the
@@ -162,6 +163,13 @@ void so_mutex_unlock(SoMutex* m)
     LWP_MutexUnlock((mutex_t) m->queue);
 }
 
+int so_in_interrupt(void)
+{
+    u32 msr;
+    __asm__ volatile("mfmsr %0" : "=r"(msr));
+    return (msr & 0x2u) == 0; /* MSR[RI] clear: an exception's handler (libogc's PPCIsInExcpt) */
+}
+
 /* An event: a flag, under a mutex, with a condition to wait on (the mutex
  * in slot[0], the condition in slot[1] of the IOS layout's slots) */
 int so_event_init(SoEvent* e)
@@ -177,12 +185,24 @@ int so_event_init(SoEvent* e)
     return 0;
 }
 
+#include <tuxedo/ppc/intrinsics.h>
+/* (1.2.69) The pads' interrupt signals too (the pads' queue to the network thread), over whichever thread it
+ * interrupted: perhaps this one, inside this very call, holding the lock. There the lock is only tried: when
+ * anyone holds it the event is marked and signalled without it (the outer call, or the waiter's next look,
+ * sees the mark). A second lock by the interrupted thread stopped the Wii (1.2.68). */
 void so_event_signal(SoEvent* e)
 {
-    LWP_MutexLock((mutex_t) e->queue);
+    int locked = 1;
+    if (PPCIsInExcpt()) {
+        locked = LWP_MutexTryLock((mutex_t) e->queue) == 0;
+    } else {
+        LWP_MutexLock((mutex_t) e->queue);
+    }
     e->pending = 1;
     LWP_CondSignal((cond_t) e->slots[0]);
-    LWP_MutexUnlock((mutex_t) e->queue);
+    if (locked) {
+        LWP_MutexUnlock((mutex_t) e->queue);
+    }
 }
 
 int so_event_wait(SoEvent* e, u32 timeout_us)
@@ -245,6 +265,13 @@ s32 so_thread_start(u32 (*entry)(void*), void* arg, void* stack_top, u32 stack_s
 
 void so_capture_main_thread(void) {}
 
+/* Keep diagnostic TLS work below the game and the network worker.
+ * Same priority as the launcher's update checker. */
+void so_background_report_priority(void)
+{
+    LWP_SetThreadPriority(LWP_GetSelf(), 32);
+}
+
 int so_set_main_thread_priority(int priority)
 {
     (void) priority;
@@ -255,6 +282,48 @@ int so_set_main_thread_priority(int priority)
 
 void melee_wii_log_point(void); /* wii/src/main.c */
 
+/* The last lines, for so_logsend.c (a ring, kept with interrupts off for
+ * the copy: so_log is called from every thread) */
+#define TAIL_SIZE (16 * 1024)
+static char s_tail[TAIL_SIZE];
+static u32 s_tail_pos, s_tail_wrapped;
+
+static void tail_add(const char* line)
+{
+    u32 n = (u32) strlen(line), i, level = IRQ_Disable();
+    for (i = 0; i <= n; i++) {
+        s_tail[s_tail_pos++] = i < n ? line[i] : '\n';
+        if (s_tail_pos == TAIL_SIZE) {
+            s_tail_pos = 0;
+            s_tail_wrapped = 1;
+        }
+    }
+    IRQ_Restore(level);
+}
+
+/* The system log has the stack and device registers missing from the
+ * short online exception message. Share the existing interrupt-safe ring. */
+void wl_fault_line(const char* line)
+{
+    tail_add(line);
+}
+
+int so_log_tail(char* out, int size)
+{
+    u32 len, first, level = IRQ_Disable();
+    len = s_tail_wrapped ? TAIL_SIZE : s_tail_pos;
+    if (len > (u32) size - 1) {
+        len = (u32) size - 1;
+    }
+    first = (s_tail_pos + TAIL_SIZE - len) % TAIL_SIZE;
+    for (u32 i = 0; i < len; i++) {
+        out[i] = s_tail[(first + i) % TAIL_SIZE];
+    }
+    IRQ_Restore(level);
+    out[len] = '\0';
+    return (int) len;
+}
+
 void so_log(const char* fmt, ...)
 {
     char line[256];
@@ -262,6 +331,7 @@ void so_log(const char* fmt, ...)
     va_start(ap, fmt);
     so_vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    tail_add(line);
     wl_log_write(WL_LOG_LEVEL_INFO, "slippi", "%s", line);
     melee_wii_log_point();
     so_gamelog_event('L', 0);

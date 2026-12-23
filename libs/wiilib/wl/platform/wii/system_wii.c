@@ -47,6 +47,13 @@ static bool loader_stub(void) {
 
 static void (*g_exit_hook)(void);
 
+// (1.2.55) set by whoever configures the video: libogc's video calls crash before VIDEO_Init/Configure
+static volatile bool g_video_ready;
+
+void wl_platform_note_video_ready(void) {
+    g_video_ready = true;
+}
+
 void wl_platform_set_exit_hook(void (*hook)(void)) {
     g_exit_hook = hook;
 }
@@ -55,7 +62,11 @@ WL_NORETURN void wl_platform_exit(WlExitTarget target) {
     static atomic_flag leaving = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&leaving)) {
         for (;;) {
-            VIDEO_WaitVSync(); // the first caller leaves
+            if (g_video_ready) {
+                VIDEO_WaitVSync(); // the first caller leaves
+            } else {
+                usleep(16000);
+            }
         }
     }
     if (g_exit_hook != NULL) {
@@ -64,8 +75,12 @@ WL_NORETURN void wl_platform_exit(WlExitTarget target) {
     if (target == WL_EXIT_LOADER && !loader_stub()) {
         target = WL_EXIT_POWER_OFF;
     }
-    VIDEO_SetBlack(true);
-    VIDEO_Flush();
+    if (g_video_ready) {
+        VIDEO_SetBlack(true);
+        VIDEO_Flush();
+    } else {
+        WL_LOG_I("SYS", "leaving before the video was set up");
+    }
     wl_platform_log_flush();
     wl_platform_log_shutdown();
     // every file still open closed while its device is there: exit's own cleanup closes those
@@ -90,7 +105,11 @@ WL_NORETURN void wl_platform_exit(WlExitTarget target) {
     }
 }
 
-// The watcher: a thread above the program's, so the buttons work while it loads or stalls
+// The watcher: a thread above every other (libogc's highest), so the buttons work and a stall is
+// logged while it loads or stalls. Slippi's threads run at 110 (so_platform_ogc.c); at the same 110
+// a thread of theirs that never blocked kept it from running: the console froze online with no
+// stall in the log and its reset button dead (1.2.44 reports, 12-13)
+#define WATCH_PRIORITY 127
 static lwp_t g_watch_thread = LWP_THREAD_NULL;
 static uint32_t g_watch_period_ms;
 static void (*g_watch_tick)(void *user);
@@ -125,7 +144,7 @@ WlResult wl_platform_system_watch_start(uint32_t period_ms, void (*tick)(void *u
     g_watch_period_ms = period_ms != 0u ? period_ms : 16u;
     g_watch_tick = tick;
     g_watch_user = user;
-    if (LWP_CreateThread(&g_watch_thread, watch_main, NULL, g_watch_stack, sizeof g_watch_stack, 110) < 0) {
+    if (LWP_CreateThread(&g_watch_thread, watch_main, NULL, g_watch_stack, sizeof g_watch_stack, WATCH_PRIORITY) < 0) {
         g_watch_thread = LWP_THREAD_NULL;
         return WL_ERR_FAILED;
     }

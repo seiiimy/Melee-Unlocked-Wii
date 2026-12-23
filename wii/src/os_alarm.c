@@ -113,6 +113,103 @@ void OSSetPeriodicAlarm(OSAlarm* alarm, OSTime start, OSTime period,
     OSRestoreInterrupts(enabled);
 }
 
+/* The pad alarm's watch (12-15). Melee's frame loop waits for the raw pad queue, which only its 1/60 s alarm
+ * fills (lb_0195.c). A queue empty for 100 ms in that loop is a stopped alarm: it is re-armed and one entry added,
+ * and the log says how the libogc tick task stood (lwpc_alarm starts with KTickTask: next, fn, target, period). */
+typedef struct TickTaskView {
+    void* next;
+    void* fn;
+    u64 target;
+    u64 period;
+} TickTaskView;
+static OSTime s_queue_seen;   /* the last call that found an entry, or the loop's first call */
+static OSTime s_queue_call;   /* the last call */
+static OSTime s_flag_seen;    /* (1.2.82) the first call that found Slippi's rollback flag on, of those in a row; 0: off */
+static u32 s_revivals;
+
+/* Slippi's online data (Slippi 3.7.0's Online.s, checked with its assembler): the game's pointer to it, and the
+ * flags PreventPadAlarmDuringRollback (0x80019608) reads in the pads' renew */
+#define ODB_POINTER 0x804D6CBCu
+#define ODB_ROLLBACK_IS_ACTIVE 0xDF
+#define ODB_SHOULD_FORCE_PAD_RENEW 0xACD
+#define SCENE_CONTROLLER 0x80479D30u
+#define SCENE_ONLINE_IN_GAME 0x0208
+
+u8 melee_wii_pad_queue_watch(u8 count, OSAlarm* alarm, OSTime period, OSAlarmHandler handler)
+{
+    OSTime now = OSGetTime();
+    /* a call long after the last one: the loop starts again (a load, another scene): start counting from here */
+    if (count != 0 || s_queue_call == 0 || now - s_queue_call > OSMillisecondsToTicks(50) || period <= 0) {
+        s_queue_seen = now;
+    }
+    s_queue_call = now;
+    u32 scene = *(volatile u32*) SCENE_CONTROLLER;
+    const int online = (((scene << 8) | (scene >> 24)) & 0xFFFF) == SCENE_ONLINE_IN_GAME;
+    u32 odb = *(volatile u32*) ODB_POINTER;
+    volatile u8* o = (online && odb >= 0x80000000u && odb < 0x94000000u) ? (volatile u8*) odb : NULL;
+    /* (1.2.82) A stall of the opponent's empties the queue for longer than this watch's time, and the input that ends
+     * it can start a rollback: the flag is then new, not stuck, and turning it off dropped that rollback (players'
+     * logs: "empty 100 ms ... rollback flag cleared", one of them before a desync). The loop leaves at once for a
+     * rollback, so only a flag on in every call for the whole time is a stuck one. */
+    if (count != 0 || o == NULL || o[ODB_ROLLBACK_IS_ACTIVE] != 1) {
+        s_flag_seen = 0;
+    } else if (s_flag_seen == 0) {
+        s_flag_seen = now;
+    }
+    if (count != 0 || now - s_queue_seen < OSMillisecondsToTicks(100) || handler == NULL) {
+        return count;
+    }
+    const int stuck = s_flag_seen != 0 && now - s_flag_seen >= OSMillisecondsToTicks(100);
+    AlarmSlot* slot = slot_of(alarm, FALSE);
+    const TickTaskView* t = slot != NULL ? (const TickTaskView*) slot->wd : NULL;
+    const int scheduled = t != NULL && t->fn != NULL;
+    s_revivals++;
+    OSReport("pad queue: empty %u ms in the frame loop (%s); rollback flag %d, force renew %d; pad alarm %s; "
+             "%s (%u)\n",
+             (unsigned) OSTicksToMilliseconds(now - s_queue_seen), online ? "online" : "offline",
+             o != NULL ? o[ODB_ROLLBACK_IS_ACTIVE] : -1, o != NULL ? o[ODB_SHOULD_FORCE_PAD_RENEW] : -1,
+             t == NULL ? "none" : scheduled ? "scheduled" : "NOT scheduled",
+             stuck ? "rollback flag cleared, renew asked" : (!online && slot != NULL && !scheduled) ? "alarm re-armed, pads renewed" : "noted",
+             (unsigned) s_revivals);
+    BOOL enabled = OSDisableInterrupts();   /* as the renew's own callers: an interrupt */
+    if (stuck) {
+        /* a rollback never lasts while the frame loop waits for pads: the flag was left on, and every retrace's
+         * renew is skipped for it (PreventPadAlarmDuringRollback). Off, and Slippi's own skipped-renew request set
+         * (its main loop renews then): never a renew of ours in an online match (Slippi's input code is not
+         * reentrant; a renew from here stalled the match in the 12-15 tests). */
+        o[ODB_ROLLBACK_IS_ACTIVE] = 0;
+        o[ODB_SHOULD_FORCE_PAD_RENEW] = 1;
+        s_flag_seen = 0;
+    }
+    if (!online && slot != NULL && !scheduled) {   /* the game's own alarm, stopped: on again, one renew now */
+        OSCancelAlarm(alarm);
+        OSSetPeriodicAlarm(alarm, now, period, handler);
+        handler(alarm, NULL);
+    }
+    OSRestoreInterrupts(enabled);
+    s_queue_seen = now;
+    return count;
+}
+
+/* gm_801A4D34's call to lb_80019894 (cmake/Wii.cmake --redirect): the count, then the watch */
+u8 lb_80019894(void);
+void fn_800195FC(void);
+#define PAD_ALARM ((OSAlarm*) 0x80432A40)
+#define PAD_PERIOD (*(volatile OSTime*) 0x80432A30)
+u8 melee_wii_pad_queue_loop(void)
+{
+    void so_rollback_idle(int waiting) __attribute__((weak));
+    void so_exi_loop_turn(void) __attribute__((weak));
+    if (so_exi_loop_turn != NULL) {
+        so_exi_loop_turn(); /* (1.2.83) before the count: a retrace that waited fills the queue now */
+    }
+    u8 count = lb_80019894();
+    if (so_rollback_idle != NULL) {
+        so_rollback_idle(count == 0); /* (fix104) the next savestate's checks, while there is nothing to play */
+    }
+    return melee_wii_pad_queue_watch(count, PAD_ALARM, PAD_PERIOD, (OSAlarmHandler) fn_800195FC);
+}
+
 void OSCancelAlarm(OSAlarm* alarm)
 {
     BOOL enabled = OSDisableInterrupts();

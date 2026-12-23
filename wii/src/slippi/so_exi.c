@@ -4,12 +4,23 @@
  * which this follows; byte layouts are in docs/EXI_DEVICE_SPEC.md (repository root).
  */
 #define SO_FILE_ID "exi"
+#include "so_sums.h"
+#include "so_wii.h"
+#include "../frame_budget.h"
+/* Host fixtures link without the Wii video driver. */
+void melee_frame_phase(unsigned, unsigned, unsigned) __attribute__((weak));
+const FrameSample* melee_frame_miss(unsigned) __attribute__((weak));
+#define PHASE(p,f,w) do { if (melee_frame_phase) melee_frame_phase(p,f,w); } while (0)
+#include "so_suggest.h"
+#include "so_logsend.h"
 #include "so_exi.h"
 #include "so_gamelog.h"
 #include "so_rollback.h"
 #include "so_alloc.h"
 #include "so_client.h"
 #include "so_yg.h"
+#include "so_ygws.h"	/* YouGame Ranked's set */
+#include "so_mu_wire.h"	/* chat lines, the DEV tag */
 #include "so_entropy.h"
 #include "so_files.h"
 #include "so_netplay.h"
@@ -126,6 +137,10 @@ int so_exi_online_mode(void)
 	return so_client_online_game();
 }
 
+/* The developers' DEV tag per port in this online match, by the connect code
+ * matchmaking named (so_mu_badge); kept as the match is answered below */
+static volatile u8 s_badge[4];
+
 int so_exi_is_online_command(u8 cmd)
 {
 	return (cmd >= CMD_ONLINE_INPUTS && cmd <= CMD_REPORT_MATCH_STATUS_UPDATE) ||
@@ -197,6 +212,11 @@ static struct {
 	int pool_count;
 	u8 sent_chat;	/* remote_sent_chat_message_id */
 	char forced_error[64];	/* forcedError: shown until the lobby ends */
+	/* YouGame Ranked: the game's id for the room, from what both games agreed
+	 * (yougame_link.cpp game_started(rng, stage)); the set ended by itself */
+	long long yg_rng;
+	int yg_stage;
+	u8 yg_in_set, yg_set_over;
 
 	s32 last_frame;	/* of the previous ONLINE_INPUTS */
 	int dummies_sent;	/* the delay frames' empty pads, this game */
@@ -232,11 +252,28 @@ static struct {
 	} game;
 	int initialised;
 
+	/* CMD_OVERWRITE_SELECTIONS: Ranked's GameSetup result (stage + each
+	 * port's character and colour), applied by port over the picks the
+	 * players sent, as Melee Unlocked's g_overwrite_selections. Kept until
+	 * the connection is cleaned up. */
+	u8 ow_count;
+	u8 ow_char[4], ow_color[4];
+	u16 ow_stage;
+
 	SoExiStats stats;
 } x;
 
+int so_exi_player_badge(int slot)
+{
+	if (slot < 0 || slot > 3 || !so_client_online_game())
+		return -1;
+	return s_badge[slot] ? s_badge[slot] : (slot == x.local_idx ? -2 : 0);
+}
+
 /* wii/src/overlay.c (the Wii build with the game's own code) */
 void melee_wii_ping_text(int ms) __attribute__((weak));
+/* wii/src/hud.c: the network panel's numbers, each frame of an online game */
+void melee_wii_hud_net(s32 frame, u32 ping_us, u32 delay, u32 rollbacks, u32 waited) __attribute__((weak));
 /* wii/src/mod_fighters.c (20XX's costumes are this console's player's only):
  * that player's character and costume in the match made, or -1 while none is */
 void melee_wii_costumes_match(int character, int costume) __attribute__((weak));
@@ -335,9 +372,15 @@ static int client_up(void)
 /* handleConnectionCleanup */
 static void cleanup(void)
 {
+	/* Leaving a Ranked set it has not finished concedes it (Slippi's status 40
+	 * in Melee Unlocked); a set over by itself is not conceded */
+	if (x.yg_in_set && !x.yg_set_over)
+		so_ygws_ranked_quit();
+	x.yg_in_set = x.yg_set_over = 0;
 	if (client_up())
 		so_client_cancel();
 	reset_selections(&x.local_sel);
+	x.ow_count = 0;
 	x.pool_count = 0;
 	x.have_client = 0;
 	x.sent_chat = 0;
@@ -395,7 +438,7 @@ static int stage_allowed(u16 stage)
  * then has one side wait a frame (this one after a longer delay, the
  * opponent after a shorter). Hence few changes: the ping is the median of
  * the last 3 s of a game's readings, a change needs it 5 ms past the
- * delay's limit (so_config_auto_delay: 50 and 100 ms) for 3 s, and none
+ * adjustment threshold for 3 s, and none
  * comes within 10 s of the game's start or of the last.
  *
  * The offsets are the codeset's (netplay.gct, as Slippi's
@@ -460,7 +503,7 @@ static int adj_wanted(s32 frame, u8 delay)
 {
 	const SoConfig *cfg = so_client_config();
 	u32 ping = so_np_max_ping_us() / 1000;
-	int base, tier, want = 0;
+	int want = 0;
 	if (ping != 0) {
 		s_adj.ping_ms[s_adj.pings % ADJ_PINGS] = (u8)(ping > 255 ? 255 : ping);
 		s_adj.pings++;
@@ -470,11 +513,11 @@ static int adj_wanted(s32 frame, u8 delay)
 	if (frame % ADJ_EVERY != 0 || s_adj.pings < ADJ_PINGS)
 		return 0;
 	s_adj.median_ms = adj_median();
-	base = so_config_auto_delay(cfg->wifi, 0);	/* the least: the delay up to 50 ms */
-	tier = (int)delay - base;
-	if (tier < 2 && s_adj.median_ms > (u32)(tier <= 0 ? 50 : 100) + ADJ_MARGIN_MS)
+	/* A Wi-Fi profile is always two. Keep a 5 ms hysteresis band on
+	 * either side of the wired Auto threshold. */
+	if (!cfg->wifi && delay == 1 && s_adj.median_ms > 20 + ADJ_MARGIN_MS)
 		want = 1;
-	else if (tier > 0 && s_adj.median_ms + ADJ_MARGIN_MS < (u32)(tier == 1 ? 50 : 100))
+	else if (!cfg->wifi && delay == 2 && s_adj.median_ms + ADJ_MARGIN_MS < 20)
 		want = -1;
 	if (want == 0 || want != s_adj.want) {
 		s_adj.want = (s8)want;
@@ -501,7 +544,7 @@ static int adj_apply(s32 frame, u8 delay, int step)
 	u32 odb = so_game_word(ODB_POINTER), txb;
 	volatile u8 *o, *t;
 	int d = delay, n = d + step, i, k;
-	if (n < 1 || n > 9)
+	if (n < 1 || n > 2)
 		return 0;
 	if (!s_adj.have_last || s_adj.last_play != frame - 1 || s_adj.last_pad.frame != frame + d - 1)
 		return 0;	/* (a frame asked again, or waited for: another time) */
@@ -564,6 +607,7 @@ static struct {
 	int logged;
 	s32 late_frame;	/* the last of the opponent's taken as the frame before's */
 	u32 late;
+	SoSumFilter filter[SO_REMOTE_MAX]; /* (1.2.76: so_sums.h) */
 } s_sums;
 
 /* The opponent's latest checksum and its frame, for the game.
@@ -594,6 +638,14 @@ static void remote_sum(int remote, s32 *frame, u32 *sum)
 			s_sums.late++;
 		}
 		f--;
+	}
+	{
+		int ff = (int)f;
+		unsigned int ss = s;
+		int have = f > 0 && s_sums.frame[f % SUMS] == f;
+		so_sum_filter(&s_sums.filter[remote], have, have ? s_sums.sum[f % SUMS] : 0, &ff, &ss);
+		f = ff;
+		s = ss;
 	}
 	*frame = f;
 	*sum = s;
@@ -661,10 +713,17 @@ static void fill_remote_inputs(u8 *r, s32 frame, s32 finalized, int remotes)
 		for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
 			so_np_remote_pad(i, nums[i] - k, pads + k * PAD_FULL_SIZE);
 		so_put_u32(r + RXB_DESPAWN_FRAMES + i * 4, (u32)so_np_despawn_frame(i));
-		/* the frames past the newest: the newest again (no input
-		 * suggestions here) */
-		for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
-			memcpy(predicted + k * PAD_FULL_SIZE, pads, PAD_FULL_SIZE);
+		/* Slippi's ordinary hold-last prediction requires no suggestion
+		 * mutex, temporary buffer, or extra peer lookup. */
+		if (!so_suggest_configured()) {
+			for (k = 0; k < ROLLBACK_MAX_FRAMES; k++)
+				memcpy(predicted + k * PAD_FULL_SIZE, pads, PAD_FULL_SIZE);
+		} else {
+			_Static_assert(SO_SUGGEST_FRAMES == ROLLBACK_MAX_FRAMES &&
+			               SO_SUGGEST_REPORT == PAD_FULL_SIZE, "prediction report dimensions");
+			so_suggest_fill(i, nums[i], !so_np_player_active(so_np_remote_player_idx(i)), pads,
+				(u8 (*)[SO_SUGGEST_REPORT])predicted);
+		}
 	}
 	/* random bits for our next pad: opponents see them, so not so_random's */
 	r[RXB_NEXT_PAD_RNG_BITS] = so_entropy_byte();
@@ -673,20 +732,28 @@ static void fill_remote_inputs(u8 *r, s32 frame, s32 finalized, int remotes)
 /* fused.c: Slippi Dolphin's rounding of the fused multiply-adds */
 int melee_wii_fused_patch_gct(unsigned char *gct, unsigned int len, unsigned int load_address) __attribute__((weak));
 void melee_wii_fused_report(void) __attribute__((weak));
+int melee_wii_fused_mainline(int on) __attribute__((weak));
 
 /* wii/src/stall.c: a step number on the screen (where a hang stopped) */
 void melee_wii_screen_mark(unsigned int n) __attribute__((weak));
 #define MARK(n) (melee_wii_screen_mark ? melee_wii_screen_mark(n) : (void) 0)
 
 static u32 s_reentries; /* (reentered_b0, below) */
+static u32 s_b0_restored, s_b0_repeats;	/* (1.2.83: restore_request, pad_already_sent) */
+static volatile int s_b0_running;	/* (1.2.69) an 0xB0 in progress: one more is nested, whatever came before */
+static u32 s_b0_inflight_nested;
 /* The raw pad queue (HSD's PadLibData raw reads: size, -, index, count) */
 #define RAW_PADS_ADDR 0x804C1F78u
+void melee_wii_pacing_start(void) __attribute__((weak));
+void melee_wii_pacing_finish(u32* out) __attribute__((weak));
 static u32 s_lag_skips, s_lag_run;
+static u32 s_input_waits, s_sync_waits;
 /* (the diagnostics' record of a game, so_gamelog.c) */
 static u8 s_game_delay;
 static SoNpStats s_game_np;
 
 /* One line per game: how much the lockstep waited for the opponent. */
+void melee_wii_game_check_look(int why) __attribute__((weak));	/* wii/src/game_check.c */
 static void log_game(void)
 {
 	u64 us;
@@ -734,6 +801,36 @@ static void log_game(void)
 			(unsigned)x.game.slow_polls, (unsigned)x.game.max_gap_us, (unsigned)x.game.max_answer_us,
 			(unsigned)x.game.slow_answers, (unsigned)x.game.max_lock_us, (unsigned)s_lag_skips);
 	}
+	if (melee_wii_pacing_finish) {
+		u32 p[17] = {0};
+		melee_wii_pacing_finish(p);
+		unsigned logged = 0;
+		const FrameSample *m;
+		while (melee_frame_miss && (m = melee_frame_miss(logged)) != NULL) {
+			unsigned t[FB_PHASES];
+			for (unsigned j = 0; j < FB_PHASES; j++)
+				t[j] = (unsigned)((u64)m->ticks[j] * 4 / 243);
+			so_log("VI miss %u frame %u wait %u us save %u load %u pad %u lock %u HUD %u retrace %u other %u late %u",
+				(unsigned)m->interval, (unsigned)m->frame, (unsigned)m->wait,
+				t[FB_SAVE], t[FB_LOAD], t[FB_PAD], t[FB_LOCK], t[FB_HUD], t[FB_RETRACE], t[FB_OTHER],
+				(unsigned)((u64)m->late * 4 / 243));
+			logged++;
+		}
+		if (logged < p[9])
+			so_log("VI miss detail limit: %u additional intervals", (unsigned)p[9] - logged);
+		so_log("VI: %u intervals, %u mHz, %u over 20ms, %u without submit, %u multi, longest empty run %u",
+			(unsigned)p[6], (unsigned)p[7], (unsigned)p[8], (unsigned)p[9], (unsigned)p[10], (unsigned)p[11]);
+		so_log("frame waits: %u remote input, %u clock sync, %u pad queue",
+			(unsigned)s_input_waits, (unsigned)s_sync_waits, (unsigned)s_lag_skips);
+		if (p[6] > 120)
+			so_log("VI after 120: %u mHz, %u without submit, %u under 13ms, %u over 20ms; startup %u empty, %u short",
+				(unsigned)p[12], (unsigned)(p[9]-p[13]), (unsigned)p[15], (unsigned)p[16], (unsigned)p[13], (unsigned)p[14]);
+		so_log("cadence: %u framebuffer submits, %u gaps >20ms, max %u us; %u audio IRQs, %u gaps >7ms, max %u us",
+			(unsigned)p[0], (unsigned)p[1], (unsigned)((u64)p[2] * 4 / 243),
+			(unsigned)p[3], (unsigned)p[4], (unsigned)((u64)p[5] * 4 / 243));
+	}
+	if (melee_wii_game_check_look)
+		melee_wii_game_check_look(1);
 	so_log("game over: %u frames in %u ms (%u at 59.94 fps); waited %u frames (%u frames waited, longest %u), ping %u us",
 		(unsigned)x.game.frames, (unsigned)(us / 1000), (unsigned)expected, (unsigned)x.game.skips,
 		(unsigned)x.game.held, (unsigned)x.game.longest, (unsigned)so_np_take_avg_ping_us());
@@ -742,10 +839,39 @@ static void log_game(void)
 		(unsigned)x.game.slow_answers, (unsigned)x.game.max_lock_us);
 	so_log("game traffic: pads waited up to %u us for the network thread; %u replay transfers",
 		(unsigned)so_client_take_pad_latency_us(), (unsigned)x.game.replay_writes);
+	{
+		u32 hold, hold_send, hold_step;
+		so_client_take_hold_us(&hold, &hold_send, &hold_step);
+		so_log("game traffic: the network thread held the lock up to %u us (sending pads %u us, the connection's step %u us)",
+			(unsigned)hold, (unsigned)hold_send, (unsigned)hold_step);
+	}
+	{
+		extern u32 melee_wii_mutex_irq_relocks(void) __attribute__((weak));
+		if (melee_wii_mutex_irq_relocks)
+			so_log("game: Slippi's input code came over a thread holding its lock %u times so far (went on, no second lock)",
+				(unsigned)melee_wii_mutex_irq_relocks());
+		{
+			extern u32 melee_wii_mutex_irq_foreign(void) __attribute__((weak));
+			if (melee_wii_mutex_irq_foreign)
+				so_log("game: a lock held by another thread was asked for in an interrupt %u times so far (went on, never queued)",
+					(unsigned)melee_wii_mutex_irq_foreign());
+		}
+	}
 	if (s_reentries)
-		so_log("game: Slippi's input code entered again %u times (inner calls skipped)", (unsigned)s_reentries);
+		so_log("game: Slippi's input code entered again %u times (inner calls skipped; %u of them before the outer's answer)",
+			(unsigned)s_reentries, (unsigned)s_b0_inflight_nested);
+	if (s_b0_restored || s_b0_repeats)
+		so_log("game: the pad sent put back over a newer one %u times inside a call, %u times for a frame asked again",
+			(unsigned)s_b0_restored, (unsigned)s_b0_repeats);
 	if (s_lag_skips)
 		so_log("game: %u pad reads waited for the game to take the last one", (unsigned)s_lag_skips);
+	{
+		unsigned int alone = 0;
+		for (int i = 0; i < SO_REMOTE_MAX; i++)
+			alone += s_sums.filter[i].alone;
+		if (alone)
+			so_log("game: %u of the opponent's checksums differed alone, the next agreed (no desync)", alone);
+	}
 	if (s_sums.late)
 		so_log("game: %u of the opponent's checksums came under the next frame's number (the last at frame %d)",
 			(unsigned)s_sums.late, (int)s_sums.late_frame);
@@ -760,6 +886,111 @@ static void log_game(void)
 	so_client_unlock();
 	so_gamelog_end();
 	memset(&x.game, 0, sizeof(x.game));
+}
+
+/* ---- the state behind the checksums (1.2.80) -------------------------------
+ *
+ * A checksum says that two consoles differ, never in what. So each time the game asks for inputs, what Slippi's checksum
+ * covers (StartEngineLoop.asm: each fighter's action, place, percent and spawn number, and the stocks) is kept with the
+ * pads, and a desync logs the frames around the first that differed. A sample is found by its own checksum, worked out
+ * as the codes do: the upper half, which needs no floating point. Reads only; nothing here reaches the game. */
+#define SAMPLES 64	/* (a power of 2) */
+#define SAMPLE_WORDS 5	/* action, X, Y, percent, spawn */
+typedef struct {
+	s32 asked;	/* the frame inputs were asked for */
+	u32 high;	/* the checksum's upper half */
+	u32 f[4][SAMPLE_WORDS];	/* by port; a second fighter (Nana, the other of Zelda and Sheik) is only in `high` */
+	u8 stocks[4];
+	u32 seed;
+	s32 pad_frame;	/* our pad's frame, with the delay */
+	u8 pad[SO_PAD_SIZE];
+} StateSample;
+static StateSample s_samples[SAMPLES];
+static u32 s_sample_count;
+
+static int mem1_at(u32 a)
+{
+	return a >= 0x80003100u && a < 0x81800000u - 0x1900u && (a & 3) == 0;
+}
+
+static u32 fighter_words(u32 gobj, u32 *out)
+{
+	static const u16 at[SAMPLE_WORDS] = { 0x10, 0xB0, 0xB4, 0x1830, 0x8 };
+	u32 data, all = 0;
+	int k;
+	if (!mem1_at(gobj) || !mem1_at(data = so_game_word(gobj + 0x2C)))
+		return 0;
+	for (k = 0; k < SAMPLE_WORDS; k++) {
+		u32 w = so_game_word(data + at[k]);
+		all ^= w;
+		if (out != NULL)
+			out[k] = w;
+	}
+	return all;
+}
+
+static void sample_state(s32 frame, s32 pad_frame, const u8 *pad)
+{
+	StateSample *s = &s_samples[s_sample_count++ % SAMPLES];
+	u32 sum = 0;
+	int p;
+	memset(s, 0, sizeof(*s));
+	for (p = 0; p < 4; p++) {
+		u32 block = 0x80453080u + (u32)p * 0xE90u;
+		sum ^= fighter_words(so_game_word(block + 0xB0), s->f[p]);
+		sum ^= fighter_words(so_game_word(block + 0xB4), NULL);
+		s->stocks[p] = (u8)(so_game_word(block + 0x8C) >> 8);
+		sum ^= s->stocks[p];
+	}
+	s->high = (sum >> 16) ^ (sum & 0xFFFF);
+	s->asked = frame;
+	s->seed = so_game_word(0x804D5F90u);
+	s->pad_frame = pad_frame;
+	memcpy(s->pad, pad, SO_PAD_SIZE);
+}
+
+static void pad_text(char *out, int size, const u8 *p)
+{
+	so_snprintf(out, size, "%02x%02x%02x%02x%02x%02x%02x%02x.%02x", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]);
+}
+
+static void log_samples(s32 cf, int remote)
+{
+	u32 ours = s_sums.sum[cf % SUMS] >> 16, n = s_sample_count < SAMPLES ? s_sample_count : SAMPLES, k, found = 0;
+	s32 at = 0, f;
+	for (k = 0; k < n && !found; k++) {
+		const StateSample *s = &s_samples[(s_sample_count - 1 - k) % SAMPLES];
+		if (s->high == ours && s->asked >= cf - 1 && s->asked <= cf + 9) {
+			found = s_sample_count - k;	/* (its number, from 1) */
+			at = s->asked;
+		}
+	}
+	so_log("desync: the state of frame %d is %s (asked for %d)", (int)cf, found ? "known" : "NOT among the samples", (int)at);
+	for (k = 0; k < 4 && found; k++) {	/* that one and the three before it */
+		const StateSample *s = &s_samples[(found - 1 - k) % SAMPLES];
+		int p;
+		if (found <= k || s_sample_count - (found - 1 - k) > SAMPLES)
+			break;
+		for (p = 0; p < 4; p++)
+			if (s->f[p][4] != 0)
+				so_log("desync:  -%u P%d action %x x %08x y %08x percent %08x spawn %u stocks %u; seed %08x sum %04x", (unsigned)k,
+				       p + 1, (unsigned)s->f[p][0], (unsigned)s->f[p][1], (unsigned)s->f[p][2], (unsigned)s->f[p][3],
+				       (unsigned)s->f[p][4], (unsigned)s->stocks[p], (unsigned)s->seed, (unsigned)s->high);
+	}
+	for (f = cf - 3; f <= cf + 1; f++) {	/* and both players' inputs into it */
+		char own[24] = "?", theirs[24] = "?";
+		u8 pad[PAD_FULL_SIZE];
+		for (k = 0; k < n; k++) {
+			const StateSample *s = &s_samples[(s_sample_count - 1 - k) % SAMPLES];
+			if (s->pad_frame == f) {
+				pad_text(own, sizeof(own), s->pad);
+				break;
+			}
+		}
+		if (f > 0 && so_np_remote_pad(remote, f, pad) >= 0)
+			pad_text(theirs, sizeof(theirs), pad);
+		so_log("desync:  frame %d's pads: %s here, %s theirs", (int)f, own, theirs);
+	}
 }
 
 /* The first frame where our checksum and the opponent's differ is logged (the
@@ -778,6 +1009,11 @@ static void check_sums(s32 frame, int remotes)
 			so_log("desync: frame %d's checksum %08x here, %08x the opponent's (now at frame %d); %s", (int)cf,
 			       (unsigned)s_sums.sum[cf % SUMS], (unsigned)cs, (int)frame, what);
 			s_sums.logged = 1;
+			if (s_sums.filter[i].odd_frame > 0)
+				so_log("desync: the first that differed was frame %d's", s_sums.filter[i].odd_frame);
+			log_samples(cf, i);
+			if (melee_wii_game_check_look)
+				melee_wii_game_check_look(2);	/* (1.2.84: the game's own files, on the disc and in memory) */
 		}
 	}
 }
@@ -809,6 +1045,94 @@ static u64 s_last_b0_us;	/* when the last 0xB0 was answered */
 static s32 s_again_frame;	/* the last frame a reentry after the read was skipped on */
 static u32 s_reentries;
 
+/* (1.2.83) The pad the game plays must be the one the opponent was sent. The game does not keep the pad it sent: after
+ * the answer it copies the pad in its transfer buffer into its delay ring (TriggerSendInput, section 8). Two ways that
+ * buffer held a newer pad by then, each a pad played a frame before the opponent plays it (the desyncs of rollback
+ * heavy matches; a console that saves and loads in 5 ms is behind often enough, the lab never was):
+ *  - a call inside the call (above) had filled the same buffer with its own newer reading before it was told to skip;
+ *  - a frame asked for again after its "go on" came with a new reading, under a frame number already sent.
+ * So the buffer is given back as it was sent, and a frame's pad is sent once. */
+#define B0_SIZE 28	/* the request: command, frame, finalized, checksum, delay, the pad (12), port, leaving */
+#define SENT_PADS 32
+static u8 s_b0_sent[B0_SIZE];	/* the outer (or last) call's request */
+static const u8 *s_b0_buffer;	/* where the game keeps it */
+static struct {
+	s32 frame;
+	u8 pad[GAME_PAD_SIZE];
+} s_sent_pads[SENT_PADS];
+
+/* (1.2.83) The main loop's own call (after a rollback, for the renew the retrace skipped) with the VI interrupt held
+ * off until the frame loop comes round again (os_alarm.c), so that a retrace never runs the same code inside it. Being
+ * told to skip was not enough: the inner call's "skip" lands in the buffer the outer reads its own answer from, and
+ * whichever way that goes, a pad goes through the delay ring once more or once less than the opponent was sent, and
+ * from then on this player's inputs are a frame early here. The retrace waits well under a millisecond. */
+static int s_b0_vi_held;
+static volatile u32 s_b0_vi_since;	/* ms */
+static u32 s_b0_vi_rescues;
+
+static int vi_let_go(void)
+{
+	if (!__atomic_exchange_n(&s_b0_vi_held, 0, __ATOMIC_ACQ_REL))
+		return 0;
+	so_vi_irq_release();
+	return 1;
+}
+
+void so_exi_loop_turn(void)
+{
+	if (!so_in_interrupt())
+		vi_let_go();
+}
+
+/* The network thread, each turn: a hold the frame loop never ended would stop the picture and the game for good. None
+ * lasts a millisecond; one of 20 is let go here. */
+void so_exi_hold_watch(void)
+{
+	if (__atomic_load_n(&s_b0_vi_held, __ATOMIC_ACQUIRE) && so_time_ms() - s_b0_vi_since > 20 && vi_let_go() &&
+	    s_b0_vi_rescues++ < 8)
+		so_log("exi: the VI interrupt was still held after 20 ms: let go (%u)", (unsigned)s_b0_vi_rescues);
+}
+
+static void hold_for_main_loop(void)
+{
+	if (!so_in_interrupt() && !__atomic_load_n(&s_b0_vi_held, __ATOMIC_ACQUIRE)) {
+		so_vi_irq_hold();
+		s_b0_vi_since = so_time_ms();
+		__atomic_store_n(&s_b0_vi_held, 1, __ATOMIC_RELEASE);
+	}
+}
+
+static void keep_request(const u8 *p)
+{
+	memcpy(s_b0_sent, p, B0_SIZE);
+	s_b0_buffer = p;
+}
+
+/* A nested call's end: the outer's request back where the inner's was written over it */
+static void restore_request(const u8 *p)
+{
+	if (p != s_b0_buffer)
+		return;
+	if (memcmp(p + TXB_PAD, s_b0_sent + TXB_PAD, GAME_PAD_SIZE) != 0)
+		s_b0_restored++;
+	memcpy((u8 *)p, s_b0_sent, B0_SIZE);
+}
+
+/* The pad for `frame` in the game's buffer: 1 if it went out already (then the one sent is put there) */
+static int pad_already_sent(s32 frame, const u8 *p)
+{
+	int k = (int)((u32)frame % SENT_PADS);
+	if (s_sent_pads[k].frame == frame) {
+		if (memcmp(p + TXB_PAD, s_sent_pads[k].pad, GAME_PAD_SIZE) != 0)
+			s_b0_repeats++;
+		memcpy((u8 *)p + TXB_PAD, s_sent_pads[k].pad, GAME_PAD_SIZE);
+		return 1;
+	}
+	s_sent_pads[k].frame = frame;
+	memcpy(s_sent_pads[k].pad, p + TXB_PAD, GAME_PAD_SIZE);
+	return 0;
+}
+
 static void on_online_inputs(const u8 *p)
 {
 	s32 frame = (s32)so_get_u32(p + 1), finalized = (s32)so_get_u32(p + 5);
@@ -819,7 +1143,7 @@ static void on_online_inputs(const u8 *p)
 	s32 log_head = frame, log_offset = 0;
 	u32 log_ping = 0;
 
-	u64 t_in = so_time_us(), t_lock;
+	u64 t_in = so_time_us(), t_lock, t_lock_start;
 	x.stats.b0_polls++;
 	if (x.game.last_poll_us && frame > 1) {
 		u32 gap = (u32)(t_in - x.game.last_poll_us);
@@ -843,15 +1167,30 @@ static void on_online_inputs(const u8 *p)
 		so_client_lock();
 		so_np_start_game();
 		so_client_unlock();
+		so_suggest_start(so_suggest_configured(), so_np_remote_count());
+		{
+			char key[48];
+			so_ygr_game_key(x.yg_rng, x.yg_stage, key, sizeof(key));
+			so_ygws_ranked_game_start(key);
+			if (so_ygws_ranked_status(NULL, 0, NULL))
+				x.yg_in_set = 1;
+		}
 		MARK(52);
 		so_rollback_start_game();
 		MARK(53);
 		s_reentries = 0;
+		s_b0_inflight_nested = 0;
+		s_b0_restored = s_b0_repeats = 0;
+		memset(s_sent_pads, 0, sizeof(s_sent_pads));
 		s_lag_skips = s_lag_run = 0;
+		s_input_waits = s_sync_waits = 0;
+		if (melee_wii_pacing_start)
+			melee_wii_pacing_start();
 		s_again_frame = 0;
 		/* (online play is rollback only: a game without savestates ends) */
 		x.no_savestates = so_rollback_enabled() && !so_rollback_active();
 		memset(&s_sums, 0, sizeof(s_sums));
+		s_sample_count = 0;
 		reset_selections(&x.local_sel);
 		x.dummies_sent = 0;
 		x.stall_since_us = 0;
@@ -882,9 +1221,20 @@ static void on_online_inputs(const u8 *p)
 		}
 	}
 	x.last_frame = frame;
+	sample_state(frame, frame + delay, p + 14);
+#ifdef DESYNC_TEST
+	if (frame == DESYNC_TEST) {	/* tests: this console's own fighter a hair aside */
+		u32 d = so_game_word(so_game_word(0x80453080u + 0xB0) + 0x2C);
+		*(volatile u32 *)(d + 0xB0) ^= 1;
+	}
+#endif
+	PHASE(FB_LOCK, frame, 0);
 
+	/* Exclude setup and the previous game's report from lock contention. */
+	t_lock_start = so_time_us();
 	so_client_lock();
-	t_lock = so_time_us() - t_in;
+	t_lock = so_time_us() - t_lock_start;
+	PHASE(FB_PAD, frame, 0);
 	if (t_lock > x.game.max_lock_us)
 		x.game.max_lock_us = (u32)t_lock;
 	/* L+R+A+Start in Party: we leave, which the others take as a drop */
@@ -971,6 +1321,9 @@ static void on_online_inputs(const u8 *p)
 		r[0] = RESP_SKIP;
 		x.stats.b0_skips++;
 		x.game.skips++;
+		PHASE(FB_PAD, frame, why == SO_GAMELOG_WAIT_INPUTS ? 1 : why == SO_GAMELOG_WAIT_SYNC ? 2 : 4);
+		s_input_waits += why == SO_GAMELOG_WAIT_INPUTS;
+		s_sync_waits += why == SO_GAMELOG_WAIT_SYNC;
 		if (x.game.run++ == 0) {
 			x.game.held++;
 			x.game.wait_since_us = now;
@@ -1013,11 +1366,12 @@ static void on_online_inputs(const u8 *p)
 			s_adj.last_pad = x.pend.extra;
 			delay++;
 		}
+		const int repeat = step == 0 && s_adj.changes == 0 && pad_already_sent(frame + delay, p);
 		pad.frame = frame + delay;
 		pad.checksum_frame = finalized;
 		pad.checksum = checksum;
 		memcpy(pad.pad, p + 14, SO_PAD_SIZE);
-		if (step >= 0) {
+		if (step >= 0 && !repeat) {
 			x.pend.pad = pad;	/* sent after the answer */
 			x.pend.has_pad = 1;
 			s_adj.last_pad = pad;
@@ -1029,6 +1383,19 @@ static void on_online_inputs(const u8 *p)
 		if (frame % 600 == 0 && frame != x.game.heartbeat_frame) {
 			x.game.heartbeat_frame = frame;
 			so_rollback_heartbeat(frame);
+		} else if (frame % 300 == 0 && frame > 0 && frame != x.game.heartbeat_frame && so_rollback_active()) {
+			/* (1.2.52: for consoles that hang with nothing else in the log; 1.2.56: each 5 s) */
+			s32 behind = 0;
+			int k;
+			x.game.heartbeat_frame = frame;
+			for (k = 0; k < remotes; k++) {
+				s32 d = frame - so_np_remote_head_frame(k);
+				if (d > behind)
+					behind = d;
+			}
+			so_log("rollback: beat %d at %u ms: ping %u ms, opponents %d behind, %u loads", (int)frame,
+			       (unsigned)(so_time_us() / 1000), (unsigned)((so_np_max_ping_us() + 500) / 1000), (int)behind,
+			       (unsigned)so_rollback_loads());
 		}
 		/* the ping, in the codeset's delay text, twice a second */
 		if (melee_wii_ping_text != NULL && frame % 30 == 0 && so_rollback_active()) {
@@ -1036,6 +1403,8 @@ static void on_online_inputs(const u8 *p)
 			if (ping)
 				melee_wii_ping_text((int)((ping + 500) / 1000));
 		}
+		if (melee_wii_hud_net != NULL && so_rollback_active())
+			melee_wii_hud_net(frame, so_np_max_ping_us(), so_client_config()->delay, so_rollback_loads(), x.game.skips);
 		x.stats.b0_frames++;
 		x.game.frames++;
 		if (x.game.run && x.game.waits_logged < 8) {
@@ -1153,6 +1522,8 @@ static int check_rules(int remotes)
 	int i, others_ok = 1;
 	if (!fixed_rules(x.mode) && x.mode != SO_MODE_TEAMS)
 		return 0;
+	if (so_yg_doubles_plan() != NULL)
+		return 0;	/* YouGame Doubles: the room's setup names every fighter and the stage */
 	for (i = 0; i < remotes; i++)
 		if (so_np_remote_selections(i)->character_id >= REGULAR_CHARACTERS)
 			others_ok = 0;
@@ -1180,11 +1551,31 @@ static u32 build_game(int remotes, u8 *alt_out)
 	u32 rng;
 	int i, j, teams = x.mode == SO_MODE_TEAMS;
 
+	SoSelections ow[SO_REMOTE_MAX + 1];
+
 	selections_by_port(by_port, remotes);
 	picker = stage_picker(by_port, remotes);
 	if (picker) {
 		stage = picker->stage_id;
 		alt = picker->alt_stage_mode;
+	}
+	/* Ranked's GameSetup picks win over the menu's (Melee Unlocked applies
+	 * them the same way: the n-th entry to the n-th port) */
+	for (i = 0; i < x.ow_count && i <= remotes; i++) {
+		if (!by_port[i])
+			continue;
+		ow[i] = *by_port[i];
+		ow[i].character_id = x.ow_char[i];
+		ow[i].character_color = x.ow_color[i];
+		ow[i].stage_id = x.ow_stage;
+		by_port[i] = &ow[i];
+	}
+	if (x.ow_count) {
+		static u16 logged = 0xFFFF;
+		stage = x.ow_stage;
+		if (logged != stage)
+			so_log("exi: GameSetup's picks: stage %u", (unsigned)stage);
+		logged = stage;
 	}
 	rng = so_np_is_decider() ? lps->rng_offset : so_np_remote_selections(0)->rng_offset;
 
@@ -1236,6 +1627,29 @@ static u32 build_game(int remotes, u8 *alt_out)
 		b[0x62 + i * 0x24] = 4;	/* stocks */
 		so_put_u16(b + 0x70 + i * 0x24, 0);	/* percent */
 	}
+	/* YouGame Doubles: the setup the match room froze, as Melee Unlocked writes it (lobby::apply with
+	 * doubles_colors from every machine's selections) */
+	{
+		const SoYgdPlan *plan = so_yg_doubles_plan();
+		if (plan != NULL) {
+			static u32 logged_seed = 0xFFFFFFFFu;
+			int sent[SO_YGD_PORTS];
+			u8 colors[2];
+			for (i = 0; i < SO_YGD_PORTS; i++)
+				sent[i] = i <= remotes && by_port[i] ? by_port[i]->team_id : -1;
+			so_ygd_colors(plan, sent, colors);
+			so_ygd_apply(plan, b, colors);
+			/* Melee Unlocked's shipped block has 0 at 0x09 (this one 1): the setup hash covers every byte */
+			b[0x09] = 0;
+			stage = (u16)plan->stage;
+			alt = 0;
+			rng = plan->seed;	/* (Melee Unlocked's lobby match: rng_offset = the setup's seed) */
+			if (logged_seed != plan->seed)
+				so_log("exi: YouGame Doubles' setup: stage %u, teams %u/%u, colours %u/%u", (unsigned)stage,
+					(unsigned)plan->port[0].team, (unsigned)plan->port[1].team, (unsigned)colors[0], (unsigned)colors[1]);
+			logged_seed = plan->seed;
+		}
+	}
 	if (melee_wii_costumes_match != NULL) {
 		if (lps->player_idx <= SO_REMOTE_MAX)
 			melee_wii_costumes_match(b[0x60 + lps->player_idx * 0x24], b[0x63 + lps->player_idx * 0x24]);
@@ -1243,6 +1657,27 @@ static u32 build_game(int remotes, u8 *alt_out)
 			melee_wii_costumes_match(0xFF, 0);	/* (no slot of ours: nobody's) */
 	}
 	*alt_out = alt;
+	x.yg_rng = rng;
+	x.yg_stage = stage;
+	/* YouGame Doubles: the setup hash Melee Unlocked waits for before frame 1, over the finished block */
+	if (so_yg_doubles_plan() != NULL) {
+		static u64 logged;
+		u64 h = so_ygd_setup_hash(so_yg_doubles_plan(), b);
+		if (logged != h) {
+			/* the block as hashed, for a mismatch's diagnosis (Melee Unlocked logs its own hashes) */
+			char hex[2 * 48 + 1];
+			int at, k;
+			logged = h;
+			so_log("exi: YouGame Doubles' setup digest %08x%08x", (unsigned)(so_yg_doubles_plan()->digest >> 32),
+				(unsigned)so_yg_doubles_plan()->digest);
+			for (at = 0; at < MATCH_BLOCK_SIZE; at += 48) {
+				for (k = 0; k < 48 && at + k < MATCH_BLOCK_SIZE; k++)
+					so_snprintf(hex + 2 * k, 3, "%02x", b[at + k]);
+				so_log("exi: block %03x %s", at, hex);
+			}
+		}
+		so_np_setup_hash(so_yg_doubles_plan()->inputs, h);
+	}
 	return rng;
 }
 
@@ -1255,6 +1690,19 @@ static void on_get_match_state(void)
 	u32 rng = 0;
 	int remotes = 0, built = 0, i;
 	char error[128];
+
+	/* YouGame Ranked: a set with its final (or a room that ended it) breaks the
+	 * pair, its score in the error box (yougame_ranked.h Set::over) */
+	if (x.yg_in_set && !x.yg_set_over && !x.forced_error[0]) {
+		char score[48];
+		int over = 0;
+		if (so_ygws_ranked_status(score, sizeof(score), &over) && over) {
+			so_log("exi: YouGame Ranked: %s", score);
+			x.yg_set_over = 1;
+			cleanup();
+			strlcpy(x.forced_error, score, sizeof(x.forced_error));
+		}
+	}
 
 	for (;;) {
 		r = answer(MSRB_SIZE);
@@ -1288,7 +1736,12 @@ static void on_get_match_state(void)
 			}
 			so_client_lock();
 			so_np_set_selections(&x.local_sel);
+			i = so_np_opponents_mainline();
 			so_client_unlock();
+			/* (1.2.80) the game's sums as that opponent's emulator does them, before anything of the match is
+			 * made. Here: the game's own thread, in a call of its character select, so in none of them. */
+			if (melee_wii_fused_mainline != NULL && !melee_wii_fused_mainline(i) && i)
+				so_log("exi: the opponent is on mainline Slippi Dolphin, but the game's sums stay as Ishiiruka's");
 		}
 		so_client_lock();
 		remotes = so_np_remote_count();
@@ -1319,6 +1772,14 @@ static void on_get_match_state(void)
 			if (chat_id && chat_id != SO_CHAT_DISABLED && !so_client_config()->chat) {
 				so_np_send_chat(SO_CHAT_DISABLED);
 				chat_id = 0;
+			}
+			if (!chat_id && so_client_config()->chat) {
+				/* a Melee Unlocked player's typed line, in Slippi's chat box */
+				SoMuChat line;
+				if (so_np_take_mu_chat(&line, &from)) {
+					so_text_set_mu_line(line.text);
+					chat_id = SO_CHAT_MU_LINE;
+				}
 			}
 			/* the sender's port (with several opponents, theirs) */
 			chat_player = remotes == 1 ? x.remote_idx : from;
@@ -1382,8 +1843,18 @@ static void on_get_match_state(void)
 		so_game_string(user->display_name, 15, r + 0x00F);
 	if (m) {
 		char opponents[64] = "";
+		for (i = 0; i < 4; i++)
+			s_badge[i] = i < m->player_count ? (u8)so_mu_badge(m->players[i].connect_code) : 0;
 		for (i = 0; i < 4 && i < m->player_count; i++) {
-			so_game_string(m->players[i].display_name, 15, r + 0x02E + i * 31);
+			/* the developers' DEV tag (Melee Unlocked's h_player_badge): by the
+			 * connect code matchmaking named, never a display name */
+			if (s_badge[i]) {
+				char tagged[48];
+				so_snprintf(tagged, sizeof(tagged), "%s %s", s_badge[i] == 4 ? "GOAT" : "DEV", m->players[i].display_name);
+				so_game_string(tagged, 15, r + 0x02E + i * 31);
+			} else {
+				so_game_string(m->players[i].display_name, 15, r + 0x02E + i * 31);
+			}
 			so_game_connect_code(m->players[i].connect_code, r + 0x0C9 + i * 10);
 			strlcpy((char *)r + 0x0F1 + i * 29, m->players[i].uid, 29);
 		}
@@ -1465,7 +1936,14 @@ static void on_find_opponent(const u8 *p)
 		return;
 	}
 	so_log("exi: find opponent (mode %u)", (unsigned)search.mode);
+	if (search.mode == SO_MODE_UNRANKED && so_client_doubles())
+		so_yg_doubles_pick(x.local_sel.character_id, x.local_sel.character_color);
 	so_client_find_match(&search);
+	if (search.mode == SO_MODE_UNRANKED && so_client_search_mode() == SO_MODE_TEAMS) {
+		/* YouGame Doubles: the codeset's Unranked select, a Teams match (so_client_find_match) */
+		x.mode = SO_MODE_TEAMS;
+		so_log("exi: YouGame Doubles: the match is a 2v2");
+	}
 }
 
 /* setMatchSelections */
@@ -1824,6 +2302,7 @@ void so_exi_after_ack(void)
 
 void so_exi_other_write(void)
 {
+	so_exi_loop_turn();
 	x.has_resp = 0;
 	x.file_pending = 0;
 	x.game.replay_writes++;
@@ -1844,7 +2323,8 @@ u32 so_exi_last_commands(void)
 static int reentered_b0(const u8 *request, u8 prev_cmd, int prev_read, int prev_answer)
 {
 	s32 frame = (s32)so_get_u32(request + 1);
-	int nested = prev_cmd == CMD_ONLINE_INPUTS && !prev_read && prev_answer;
+	int inflight = s_b0_running;
+	int nested = inflight || (prev_cmd == CMD_ONLINE_INPUTS && !prev_read && prev_answer);
 	/* (the game also asks for a frame again after its "go on", legitimately,
 	 * after a rollback; a reentry comes while the outer call still runs:
 	 * within a few hundred us of its answer. Once per frame, so that a
@@ -1854,14 +2334,31 @@ static int reentered_b0(const u8 *request, u8 prev_cmd, int prev_read, int prev_
 	u8 *r;
 	if (!nested && !again)
 		return 0;
-	if (nested)
+	restore_request(request);
+	/* the outer call's answer buffer as it stands (filled or being filled): put back after the inner read */
+	int keep = nested && x.big != NULL && x.resp == x.big;
+	if (inflight && !keep) {
+		/* the outer call has not taken the buffer yet: nothing to put back, and nothing to give but SKIP */
+		r = answer(RXB_SIZE);
+		if (!r)
+			return 1;	/* never the outer's lock again: no answer is the game's own "nothing yet" */
+		memcpy(r, s_last_b0, RXB_SIZE);
+		r[0] = RESP_SKIP;
+		s_restore_outer = 0;
+		s_b0_inflight_nested++;
+		s_reentries++;
+		return 1;
+	}
+	if (keep)
 		memcpy(s_outer_b0, x.resp, RXB_SIZE);
 	r = answer(RXB_SIZE);
 	if (!r)
-		return 0;
-	memcpy(r, nested ? s_outer_b0 : s_last_b0, RXB_SIZE);
+		return inflight;	/* (in progress: never run the outer's code again) */
+	memcpy(r, (nested && !inflight) ? s_outer_b0 : s_last_b0, RXB_SIZE);
 	r[0] = RESP_SKIP;
-	s_restore_outer = nested;
+	s_restore_outer = keep;
+	if (inflight)
+		s_b0_inflight_nested++;
 	if (again)
 		s_again_frame = frame;
 	s_reentries++; /* (the game's summary has the count) */
@@ -1875,6 +2372,8 @@ void so_exi_write(const u8 *request, u32 dma_len)
 	int prev_read = x.answer_read;
 	int prev_answer = x.has_resp && !x.file_pending && x.resp == x.big && x.resp_len == RXB_SIZE;
 	s_last_cmds = (s_last_cmds << 8) | cmd;
+	if (cmd != CMD_ONLINE_INPUTS)
+		so_exi_loop_turn();	/* (the call is over: never held into the game's frame) */
 	melee_wii_irq_mark(0x100u | cmd);
 	init_once();
 	if (x.pend.valid)
@@ -1892,18 +2391,29 @@ void so_exi_write(const u8 *request, u32 dma_len)
 	x.file_pending = 0;
 	switch (cmd) {
 	case CMD_ONLINE_INPUTS:
-		if (!reentered_b0(request, prev_cmd, prev_read, prev_answer))
+		hold_for_main_loop();
+		if (!reentered_b0(request, prev_cmd, prev_read, prev_answer)) {
+			keep_request(request);
+			s_b0_running = 1;
 			on_online_inputs(request);
+			keep_request(request);	/* (as the answer leaves it) */
+			s_b0_running = 0;
+			PHASE(FB_OTHER, 0, 0);
+		}
 		break;
 	case CMD_CAPTURE_SAVESTATE:
 		if (so_rollback_enabled()) {
+			PHASE(FB_SAVE, 0, 0);
 			so_savestate_capture((s32)so_get_u32(request + 1));
+			PHASE(FB_OTHER, 0, 0);
 			break;
 		}
 		/* fall through: lockstep never predicts, so these should never come */
 	case CMD_LOAD_SAVESTATE:
 		if (cmd == CMD_LOAD_SAVESTATE && so_rollback_enabled()) {
+			PHASE(FB_LOAD, 0, 0);
 			so_savestate_load((s32)so_get_u32(request + 1), request + 5);
+			PHASE(FB_OTHER, 0, 0);
 			break;
 		}
 		if (x.stats.savestate_requests++ < 4)
@@ -1933,8 +2443,41 @@ void so_exi_write(const u8 *request, u32 dma_len)
 	case CMD_FETCH_CODE_SUGGESTION:
 		on_code_suggestion(request);
 		break;
-	case CMD_GP_FETCH_STEP:
-		answer(6);	/* not found (Ranked only) */
+	case CMD_GP_FETCH_STEP: {
+		/* Ranked's GameSetup (striking, counterpicks): the opponent's step, as
+		 * Melee Unlocked and Slippi Dolphin answer it: found, 0, character,
+		 * colour, the two stage bytes; all 0 while it has not come */
+		u8 *r = answer(6);
+		SoGamePrepStep s;
+		if (r != NULL && client_up()) {
+			so_client_lock();
+			if (so_np_game_prep_results(request[1], &s) == 0) {
+				r[0] = 1;
+				r[1] = 0;
+				r[2] = s.char_selection;
+				r[3] = s.char_color_selection;
+				r[4] = s.stage_selections[0];
+				r[5] = s.stage_selections[1];
+			}
+			so_client_unlock();
+		}
+		break;
+	}
+	case CMD_GP_COMPLETE_STEP:
+		/* this player's GameSetup step, to the opponent; YouGame Ranked keeps
+		 * the set's pair for it (Melee Unlocked's ranked_game_setup) */
+		if (client_up()) {
+			SoGamePrepStep s;
+			s.step_idx = request[1];
+			s.char_selection = request[2];
+			s.char_color_selection = request[3];
+			s.stage_selections[0] = request[4];
+			s.stage_selections[1] = request[5];
+			so_client_lock();
+			so_np_send_game_prep_step(&s);
+			so_client_unlock();
+			so_ygws_ranked_game_setup();
+		}
 		break;
 	case CMD_GET_PLAYER_SETTINGS:
 		on_player_settings();
@@ -2076,15 +2619,59 @@ void so_exi_write(const u8 *request, u32 dma_len)
 		answer(16)[1] = 1;	/* hidden, fetched, unranked */
 		break;
 	case CMD_REPORT_GAME:
+		if (x.yg_in_set) {
+			/* ReportGameQuery (slippi_online.cpp handle_report_game): mode, frames,
+			 * game, tiebreak, winnerIdx, end method, LRAS, timer, players[4] of 9
+			 * bytes, then the game info block */
+			const u8 *p = request + 1, *info = p + 20 + 4 * 9;
+			SoYgrGame g;
+			so_ygr_game_outcome(&g, p[14], (s8)p[15], (s8)p[13]);
+			g.stage = so_get_u16(info + 0xE);
+			g.chars[0] = info[0x60];
+			g.chars[1] = info[0x60 + 0x24];
+			g.frames = (long)so_get_u32(p + 1);
+			so_ygws_ranked_game_end(&g);
+		}
 		log_game();	/* the game is over */
+		so_suggest_log();
+		if (so_suggest_sending()) {
+			SoNpStats st;
+			so_np_stats(&st);
+			so_log("suggest: this Wii sent %u early inputs (Melee Unlocked's) and %u mid inputs (3.7.0's) this game",
+				(unsigned)st.early_sent, (unsigned)st.suggestions_sent);
+		}
+		so_suggest_end();
+		so_logsend_trigger("online game over");	/* ping, delay and rollbacks of the game, for lag reports */
+		break;
+	case CMD_REPORT_SET_COMPLETE:
+		/* YouGame Ranked: the codeset's own end of the set (C2), as Melee
+		 * Unlocked's ranked_set_complete: never a winner by itself */
+		so_ygws_ranked_complete(request[1]);
+		break;
+	case CMD_REPORT_MATCH_STATUS_UPDATE:
+		/* status 40: this player left the set (Melee Unlocked's ranked_match_status) */
+		if (request[1] == 40)
+			so_ygws_ranked_quit();
 		break;
 	case CMD_OPEN_LOGIN:
 	case CMD_LOGOUT:
 	case CMD_UPDATE:
-	case CMD_OVERWRITE_SELECTIONS:
-	case CMD_GP_COMPLETE_STEP:
-	case CMD_REPORT_SET_COMPLETE:
-	case CMD_REPORT_MATCH_STATUS_UPDATE:
+		break;
+	case CMD_OVERWRITE_SELECTIONS: {
+		const u8 *p = request + 1;
+		int i;
+		x.ow_count = 0;
+		x.ow_stage = so_get_u16(p);
+		for (i = 0; i < 4; i++) {
+			const u8 *c = p + 2 + i * 3;
+			if (!c[0])
+				continue;
+			x.ow_char[x.ow_count] = c[1];
+			x.ow_color[x.ow_count] = c[2];
+			x.ow_count++;
+		}
+		break;
+	}
 	case CMD_PLAY_MUSIC:
 	case CMD_STOP_MUSIC:
 	case CMD_CHANGE_MUSIC_VOLUME:

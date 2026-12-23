@@ -7,12 +7,15 @@
  * ticket unless its port is forced, the port stays the same for the session.
  */
 #define SO_FILE_ID "client"
+#include "so_suggest.h"
 #include "so_client.h"
+#include "so_ygws.h"
 #include "so_alloc.h"
 #include "so_diag.h"
 #include "so_exi.h"
 #include "so_files.h"
 #include "so_link.h"
+#include "so_logsend.h"
 #include "so_platform.h"
 #include "so_selftest.h"
 #include "so_socket.h"
@@ -22,6 +25,8 @@
 #include "so_dual.h"
 #include "string.h"
 #include "enet/enet.h"
+static void lock_c(void);
+static void unlock_c(void);
 
 static void load_rumble(void);
 static void load_delay(void);
@@ -40,7 +45,7 @@ extern char __slippi_online_stack_addr, __slippi_online_stack_size;
 #define PAD_HOLD_CHECK_US 2000
 /* Wi-Fi joins the access point and gets its address seconds after IOS
  * starts; a search waits this long for one, then retries the server's name. */
-#define LINK_WAIT_MS 10000
+#define LINK_WAIT_MS 20000 /* 12-13: a Wi-Fi Wii had no address after 10 s; real Wiis take 4-7 s to start */
 #define LINK_WAIT_STEP_US 250000
 #define RESOLVE_ATTEMPTS 3
 #define RESOLVE_RETRY_US 1000000
@@ -73,6 +78,7 @@ static u8 s_provider;
 static char s_yg_build[64];
 static u8 s_have_account;	/* user.json loaded: Slippi's matchmaking can be used */
 static u8 s_page;	/* the Online Play page (Z): SO_PROVIDER_* */
+static s8 s_doubles;	/* the Online menu chose Doubles (or Ranked Doubles): Unranked's select searches YouGame Doubles */
 static s8 s_unranked = -1;	/* Unranked's slider: SO_PROVIDER_* (Both too), or -1 the page's */
 /* Both Unranked (so_dual.h): this search is the two services' */
 static u8 s_dual_on;
@@ -129,6 +135,19 @@ void so_client_queue_pad(const SoLocalPad *pad)
 	pad_queue[h % PAD_QUEUE].queued_us = so_time_us();
 	pad_head = h + 1;
 	so_event_signal(&c.wake);
+}
+
+/* How long the network thread held the lock in one pass (the game's
+ * answers wait for it): the longest, and its parts (the pads' send, the
+ * service's step) */
+static u32 s_hold_max, s_hold_send, s_hold_step;
+
+void so_client_take_hold_us(u32 *total, u32 *send, u32 *step_us)
+{
+	*total = s_hold_max;
+	*send = s_hold_send;
+	*step_us = s_hold_step;
+	s_hold_max = s_hold_send = s_hold_step = 0;
 }
 
 u32 so_client_take_pad_latency_us(void)
@@ -198,8 +217,12 @@ static void set_state(SoClientState state)
 
 static void set_error(const char *text)
 {
+	/* (owner 12-13: as easy as possible) Slippi's server text assumes a PC with its launcher */
+	if (text && strstr(text, "verify email") != NULL)
+		text = "One-time step: open Slippi Launcher on any computer and accept the rules. YouGame works now.";
 	strlcpy(c.error, text, sizeof(c.error));
 	set_state(SO_CLIENT_ERROR);
+	so_logsend_trigger(text);	/* the log, to fix what failed */
 }
 
 /* The client lock held */
@@ -305,7 +328,7 @@ static void begin_search(void)
 	memset(&servers, 0, sizeof(servers));
 	SO_TRACE(SO_THREAD_NET);
 	SO_STEP("mm resolve");
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	res = wait_for_address();
 	if (res == 0 && !yougame())	/* (YouGame's servers: so_ygws.c resolves them) */
 		res = resolve_with_retries(host, &servers.mm_addr);
@@ -320,7 +343,7 @@ static void begin_search(void)
 			so_log("client: could not resolve the STUN server %s", stun_servers[i].host);
 		}
 	}
-	so_mutex_lock(&c.lock);
+	lock_c();
 	SO_TRACE(SO_THREAD_NET);
 	if (c.cancel_requested || c.search_requested)
 		return;	/* superseded while resolving */
@@ -400,7 +423,7 @@ static void dual_step(void)
 		return;
 	}
 	s_dual_on = 0;
-	if (so_np_start(&c.match, c.port, &c.config) < 0)
+	if ((so_np_doubles_next(yougame() && so_yg_doubles_plan() != NULL), so_np_start(&c.match, c.port, &c.config)) < 0)
 		set_error("Failed to start netplay");
 	else
 		set_state(SO_CLIENT_CONNECTING);
@@ -421,7 +444,7 @@ static void step(void)
 				set_error(so_yg_error());
 			} else if (so_yg_state() == SO_MM_MATCHED) {
 				c.match = *so_yg_result();
-				if (so_np_start(&c.match, c.port, &c.config) < 0)
+				if ((so_np_doubles_next(yougame() && so_yg_doubles_plan() != NULL), so_np_start(&c.match, c.port, &c.config)) < 0)
 					set_error("Failed to start netplay");
 				else
 					set_state(SO_CLIENT_CONNECTING);
@@ -434,7 +457,7 @@ static void step(void)
 		} else if (so_mm_state() == SO_MM_MATCHED) {
 			c.match = *so_mm_result();
 			so_mm_stop();
-			if (so_np_start(&c.match, c.port, &c.config) < 0)
+			if ((so_np_doubles_next(yougame() && so_yg_doubles_plan() != NULL), so_np_start(&c.match, c.port, &c.config)) < 0)
 				set_error("Failed to start netplay");
 			else
 				set_state(SO_CLIENT_CONNECTING);
@@ -507,22 +530,53 @@ static void update_status(void)
 		so_set_status("SO %s", so_client_state_name(c.state));
 }
 
+static int in_match(void);
+/* (1.2.71) The client lock. In a match its holder keeps the VI interrupt off from before it takes the lock until
+ * after it gives it back: Slippi's input code runs there and read what the holder was halfway through writing (a
+ * desync without a rollback). The retrace waits for the holder (under a millisecond in a match), never a frame.
+ * Inside an interrupt (the input code itself, over a holder) nothing is held and the holder's flag is left alone. */
+static int s_vi_held;	/* the holder's: it holds the VI interrupt off */
+static void lock_c(void)
+{
+	int hold = !so_in_interrupt() && in_match();
+	if (hold)
+		so_vi_irq_hold();
+	so_mutex_lock(&c.lock);
+	if (!so_in_interrupt())
+		s_vi_held = hold;
+}
+static void unlock_c(void)
+{
+	int release = 0;
+	if (!so_in_interrupt()) {
+		release = s_vi_held;
+		s_vi_held = 0;
+	}
+	so_mutex_unlock(&c.lock);
+	if (release)
+		so_vi_irq_release();	/* after the unlock: a retrace waiting since the hold fires now, over no holder */
+}
+
 static u32 NetworkThread(void *unused)
 {
 	(void)unused;
 	for (;;) {
-		u32 wait = IDLE_US;
+		u32 wait = IDLE_US, t_held, t_send, t_step;
 		if (c.state == SO_CLIENT_SEARCHING || c.state == SO_CLIENT_CONNECTING ||
 		    c.state == SO_CLIENT_CONNECTED || c.state == SO_CLIENT_DISCONNECTED)
 			wait = so_np_wait_hint_us(SERVICE_US);
 		if (c.pads_held && wait > PAD_HOLD_CHECK_US)
 			wait = PAD_HOLD_CHECK_US;	/* also woken when the socket's queue empties */
+		if (so_suggest_sending() && wait > 1000)
+			wait = 1000;	/* Early inputs: a mid-frame change goes out within a millisecond */
 		SO_TRACE(SO_THREAD_NET);
 		if (wait)
 			so_event_wait(&c.wake, wait);
+		so_exi_hold_watch();	/* (1.2.83) */
 
 		SO_TRACE(SO_THREAD_NET);
-		so_mutex_lock(&c.lock);
+		lock_c();
+		t_held = so_time_us();
 		if (c.cancel_requested) {
 			c.cancel_requested = 0;
 			stop_all();
@@ -535,14 +589,26 @@ static u32 NetworkThread(void *unused)
 			begin_search();
 		}
 		SO_TRACE(SO_THREAD_NET);
+		t_send = so_time_us();
 		send_queued_pads();	/* first: they are the game's inputs */
+		t_step = so_time_us();
 		step();
 		update_status();
-		so_mutex_unlock(&c.lock);
+		{
+			u32 now = so_time_us();
+			if (c.state == SO_CLIENT_CONNECTED && now - t_held > s_hold_max) {	/* (in play: not a search's start) */
+				s_hold_max = now - t_held;
+				s_hold_send = t_step - t_send;
+				s_hold_step = now - t_step;
+			}
+		}
+		unlock_c();
 
 		forward_logs();
 		so_exi_save_history();	/* after a search added a code (an SD write; not in a game) */
 		save_delay();
+		if (!in_match())
+			so_ygws_flush_session();	/* YouGame's refreshed sign-in (an SD write; not in a match) */
 	}
 	return 0;
 }
@@ -616,9 +682,9 @@ int so_client_init(void)
 			NET_THREAD_PRIORITY) < 0)
 		return -4;
 
-	so_mutex_lock(&c.lock);
+	lock_c();
 	set_state(res == 0 ? SO_CLIENT_IDLE : SO_CLIENT_OFF);
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	SO_PHASE(res < 0 ? "no account" : "idle");
 	if (res < 0)
 		return -5;
@@ -743,19 +809,53 @@ const SoUser *so_client_user(void)
 	return &c.user;
 }
 
-void so_client_find_match(const SoSearch *search)
+int so_client_set_doubles(int on)
 {
-	so_mutex_lock(&c.lock);
+	lock_c();
+	if (s_doubles != (on ? 1 : 0))
+		so_log("client: the Online menu chose %s", on ? "Doubles" : "a 1v1 row");
+	s_doubles = on ? 1 : 0;
+	unlock_c();
+	return 0;
+}
+
+int so_client_doubles(void)
+{
+	return s_doubles;
+}
+
+int so_client_search_mode(void)
+{
+	int mode;
+	lock_c();
+	mode = c.search_requested || c.state != SO_CLIENT_IDLE ? c.search.mode : -1;
+	unlock_c();
+	return mode;
+}
+
+void so_client_find_match(const SoSearch *asked)
+{
+	SoSearch doubles;
+	const SoSearch *search = asked;
+	lock_c();
+	/* Doubles (YouGame's page): the codeset's Unranked select, played as Melee Unlocked's Doubles row
+	 * (so_yg_dbl.h) on the Teams mode's 4-player match */
+	if (s_doubles && asked->mode == SO_MODE_UNRANKED && s_page == SO_PROVIDER_YOUGAME_ID) {
+		doubles = *asked;
+		doubles.mode = SO_MODE_TEAMS;
+		doubles.connect_code_len = 0;
+		search = &doubles;
+	}
 	c.game_asked = 1;
-	if (c.state != SO_CLIENT_OFF && search->mode == SO_MODE_RANKED) {
-		/* The Wii client does not play Ranked (Slippi's protected mode; its set
-		 * rules and reporting are not implemented). The menu hides it (the
-		 * boot codes, g_online_boot.bin); this is the backstop. */
+	if (c.state != SO_CLIENT_OFF && search->mode == SO_MODE_RANKED && s_page != SO_PROVIDER_YOUGAME_ID) {
+		/* Slippi's Ranked is Slippi's protected mode: not on the Wii. The menu
+		 * hides it on Slippi's page (the boot codes, g_online_boot.bin); this is
+		 * the backstop. YouGame's Ranked is YouGame's (so_yg_ranked.c). */
 		so_log("client: Ranked is not available on the Wii");
 		c.cancel_requested = 1;
 		c.search_requested = 0;
 		set_error("Ranked is not available on the Wii");
-	} else if (c.state != SO_CLIENT_OFF && (search->mode == SO_MODE_TEAMS || search->mode == SO_MODE_PARTY)) {
+	} else if (c.state != SO_CLIENT_OFF && ((search->mode == SO_MODE_TEAMS && search == asked) || search->mode == SO_MODE_PARTY)) {
 		/* Not supported yet: 3- and 4-player games are untested on the Wii.
 		 * The menu hides them as it does Ranked; this is the backstop. */
 		so_log("client: %s is not available on the Wii yet", search->mode == SO_MODE_TEAMS ? "Teams" : "Party");
@@ -776,23 +876,35 @@ void so_client_find_match(const SoSearch *search)
 #endif
 	} else if (c.state != SO_CLIENT_OFF) {
 		/* the service: the page's (Z), or for Unranked its slider's */
-		s_dual_on = search->mode == SO_MODE_UNRANKED && s_unranked == SO_PROVIDER_BOTH_ID && s_have_account;
+		/* YouGame Ranked: the codeset's Ranked on YouGame's page */
+		int ranked = search->mode == SO_MODE_RANKED;
+		/* Unranked's slider, on either page (Melee Unlocked's pages_unranked_value): -1 the page's own */
+		int slider = s_unranked;
+		s_dual_on = !ranked && search->mode == SO_MODE_UNRANKED && slider == SO_PROVIDER_BOTH_ID && s_have_account;
 		/* (Both: Slippi's search first, YouGame's from so_dual) */
-		c.config.provider = s_dual_on ? SO_PROVIDER_SLIPPI
-				  : search->mode == SO_MODE_UNRANKED && s_unranked >= 0 ? (u8)s_unranked : s_page;
+		if (search->mode == SO_MODE_TEAMS) {
+			/* YouGame Doubles only: never Slippi's or Both */
+			s_dual_on = 0;
+			so_log("client: YouGame Doubles (2v2)");
+		}
+		c.config.provider = ranked || search->mode == SO_MODE_TEAMS ? SO_PROVIDER_YOUGAME : s_dual_on ? SO_PROVIDER_SLIPPI
+				  : search->mode == SO_MODE_UNRANKED && slider >= 0 ? (u8)slider : s_page;
+		c.config.yg_ranked = (u8)ranked;
+		if (ranked)
+			so_log("client: YouGame Ranked: a best-of-3 set");
 		c.search = *search;
 		c.search_requested = 1;
 		c.cancel_requested = 0;
 		c.error[0] = '\0';
 		set_state(SO_CLIENT_SEARCHING);
 	}
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	so_event_signal(&c.wake);
 }
 
 void so_client_cancel(void)
 {
-	so_mutex_lock(&c.lock);
+	lock_c();
 	if (c.state != SO_CLIENT_OFF) {
 		c.cancel_requested = 1;
 		c.search_requested = 0;
@@ -800,7 +912,7 @@ void so_client_cancel(void)
 		 * thread tears down. */
 		set_state(SO_CLIENT_IDLE);
 	}
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	so_event_signal(&c.wake);
 }
 
@@ -816,20 +928,20 @@ const char *so_client_beacon(void)
 
 void so_client_apply_settings(const char *text, u32 len)
 {
-	so_mutex_lock(&c.lock);
+	lock_c();
 	so_config_parse(&c.config, text, len);
 	so_config_apply_link(&c.config, c.link);	/* settings set back to auto */
 	so_step_pause_us = (u32)c.config.diag_step_pause_ms * 1000;
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 }
 
 int so_client_open_socket(u16 *port)
 {
 	int res;
-	so_mutex_lock(&c.lock);
+	lock_c();
 	res = open_session_socket();
 	*port = c.port;
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	return res;
 }
 
@@ -845,9 +957,9 @@ SoClientState so_client_state(void)
 
 void so_client_error(char *out, int size)
 {
-	so_mutex_lock(&c.lock);
+	lock_c();
 	strlcpy(out, c.state == SO_CLIENT_ERROR ? c.error : "", size);
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 }
 
 const SoMatchResult *so_client_match(void)
@@ -857,12 +969,12 @@ const SoMatchResult *so_client_match(void)
 
 void so_client_lock(void)
 {
-	so_mutex_lock(&c.lock);
+	lock_c();
 }
 
 void so_client_unlock(void)
 {
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 }
 
 /* ---- the service, switched from the Online Play screen (Z) -------------- */
@@ -887,6 +999,12 @@ static int in_match(void)
 	return c.state == SO_CLIENT_CONNECTING || c.state == SO_CLIENT_CONNECTED;
 }
 
+/* (1.2.70) for the YouGame sign-in's poll: not while a match is on */
+int so_client_in_match(void)
+{
+	return in_match();
+}
+
 /* The lock held: a search of the old service (or its room, after a match)
  * ends on the network thread; begin_search, if it is resolving, sees
  * cancel_requested and gives up */
@@ -903,7 +1021,7 @@ static void cancel_for_switch(void)
 int so_client_switch_provider(int provider)
 {
 	SoSwitchResult res;
-	so_mutex_lock(&c.lock);
+	lock_c();
 	res = so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account, s_page, provider);
 	if (res == SO_SWITCH_OK) {
 		cancel_for_switch();
@@ -914,7 +1032,7 @@ int so_client_switch_provider(int provider)
 	} else if (res != SO_SWITCH_SAME) {
 		so_log("client: no switch to %s (%d)", so_provider_name(provider), (int)res);
 	}
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	so_event_signal(&c.wake);
 	return (int)res;
 }
@@ -922,7 +1040,7 @@ int so_client_switch_provider(int provider)
 int so_client_set_unranked(int provider)
 {
 	SoSwitchResult res;
-	so_mutex_lock(&c.lock);
+	lock_c();
 	res = so_provider_check(c.state == SO_CLIENT_OFF, in_match(), s_have_account,
 		so_client_unranked_provider(), provider);
 	if (res == SO_SWITCH_OK) {
@@ -930,7 +1048,7 @@ int so_client_set_unranked(int provider)
 		s_unranked = provider == s_page ? -1 : (s8)provider;
 		so_log("client: Unranked searches %s", so_provider_name(provider));
 	}
-	so_mutex_unlock(&c.lock);
+	unlock_c();
 	so_event_signal(&c.wake);
 	return (int)res;
 }

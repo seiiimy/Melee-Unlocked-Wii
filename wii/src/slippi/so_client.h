@@ -31,6 +31,7 @@ typedef enum {
 	SO_CLIENT_CONNECTED,
 	SO_CLIENT_DISCONNECTED,	/* an opponent left, or we did */
 	SO_CLIENT_ERROR,	/* see so_client_error() */
+	SO_CLIENT_ROOM,	/* between two matches of a YouGame Friends room: still with the friend, no netplay */
 } SoClientState;
 
 /* Once, after the kernel's network is up. Returns 0 when online play is
@@ -54,6 +55,16 @@ int so_client_switch_provider(int provider);
  * results as so_client_switch_provider. */
 int so_client_unranked_provider(void);
 int so_client_set_unranked(int provider);
+/* The Online menu's Doubles rows (YouGame's page): 1 makes the codeset's Unranked select search YouGame
+ * Doubles (a Teams search); 0 for every other row. so_client_doubles: the flag. */
+int so_client_set_doubles(int on);
+int so_client_doubles(void);
+/* 1 while in a Friends room with no match running yet after an earlier one (also while the next one connects) */
+int so_client_in_room(void);
+/* The player locked in there. The client lock is not held. */
+void so_client_room_pick(int ch, int color);
+/* the search the game asked for last (after so_client_find_match), -1 none */
+int so_client_search_mode(void);
 
 /* True when Melee should run Slippi's online codeset (through Slippi's
  * bootloader, served by the EXI device) instead of the console codeset: an
@@ -117,9 +128,12 @@ extern volatile u32 so_main_loop_sleep_us;
 void so_client_queue_pad(const SoLocalPad *pad);
 /* The longest a queued pad waited to be sent since the last call, in us. */
 u32 so_client_take_pad_latency_us(void);
+/* The network thread's longest hold of the lock since the last call, and its parts */
+void so_client_take_hold_us(u32 *total, u32 *send, u32 *step_us);
 
 /* Guards every so_np_* call made outside the network thread. */
 void so_client_lock(void);
 void so_client_unlock(void);
+int so_client_in_match(void);
 
 #endif

@@ -58,8 +58,8 @@ int main(int argc, char **argv)
 	CHECK(so_yg_ticket_path("eyJwIjoidTEiLCJnIjoiZyIsImV4cCI6OX0.sig", room, sizeof(room)) == 0);
 	CHECK(so_yg_ticket_path("nodot", room, sizeof(room)) < 0);
 
-	n = so_yg_ticket_body(buf, sizeof(buf), "melee-unlocked", "b1", "00ff", "Ada", "melee-wii-1.1.1", SO_YG_COMPAT, "", "");
-	CHECK(n > 0 && strstr(buf, "\"compatibility\":\"mu-any-p2\"") && strstr(buf, "\"links_flag\":1") &&
+	n = so_yg_ticket_body(buf, sizeof(buf), "melee-unlocked", "b1", "00ff", "Ada", "melee-wii-1.1.1", SO_YG_COMPAT, "", "", 0, 0, 0);
+	CHECK(n > 0 && strstr(buf, "\"compatibility\":\"mu-any-p2-sq\"") && strstr(buf, "\"links_flag\":1") &&
 		strstr(buf, "\"queue\":\"casual\"") && strstr(buf, "\"mode\":\"singles\""));
 
 	n = so_yg_cand_msg(buf, sizeof(buf), "c2", SO_YG_COMPAT, "", "yg-00000000000000aa", "192.168.1.5:41000",
@@ -68,7 +68,7 @@ int main(int argc, char **argv)
 
 	/* the same message as the other seat receives it */
 	{
-		const char *f = "{\"t\":\"msg\",\"from\":\"c1\",\"d\":{\"kind\":\"mu-cand\",\"v\":2,\"compat\":\"mu-any-p2\","
+		const char *f = "{\"t\":\"msg\",\"from\":\"c1\",\"d\":{\"kind\":\"mu-cand\",\"v\":2,\"compat\":\"mu-any-p2-sq\","
 			"\"code\":\"ADA#1\",\"match\":\"yg-00000000000000aa\",\"lan\":\"192.168.1.5:41000\","
 			"\"ext\":\"203.0.113.9:41001\",\"token\":\"0000000000000011\"}}";
 		CHECK(so_json_parse(&doc, f, strlen(f)) == 0);

@@ -44,6 +44,10 @@ typedef struct {
 int so_mutex_init(SoMutex *m);
 void so_mutex_lock(SoMutex *m);
 void so_mutex_unlock(SoMutex *m);
+/* (1.2.71) inside an interrupt; the VI interrupt (where Slippi's input code runs) held off and let go (counted) */
+int so_in_interrupt(void);
+void so_vi_irq_hold(void);
+void so_vi_irq_release(void);
 
 /* A wake-up event: any thread may signal it, one thread waits on it with a
  * timeout. Signals coalesce (a waiter wakes once for several signals), so
@@ -68,6 +72,9 @@ extern volatile u32 so_timer_failures;
 /* Starts a kernel thread and returns once it is running. `stack_top` and
  * `stack_size` come from kernel.ld. Returns the IOS thread id, or < 0. */
 s32 so_thread_start(u32 (*entry)(void *), void *arg, void *stack_top, u32 stack_size, u32 priority);
+/* (1.2.86) For a thread of so_thread_start's, around a TLS handshake: 1 puts it below the game (a handshake is most of
+ * a second of this CPU, and above the game it froze the character select), 0 back at its own priority. */
+void so_thread_below_game(int on);
 
 /* ---- logging ------------------------------------------------------------- */
 

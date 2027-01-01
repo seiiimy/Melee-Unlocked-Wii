@@ -4,7 +4,7 @@
  * plays one by loading its executable over the game's
  * (melee_wii_image_load_dol, main.c) and its files from its image.
  *
- * Where they are looked for: /games, /apps/melee and the root of the SD card
+ * Where they are looked for: /games, /apps/melee-unlocked and the root of the SD card
  * and of a USB drive (when one is mounted), files ending in .iso or .gcm. Only
  * each image's header and its executable's are read. */
 
@@ -18,7 +18,7 @@
 
 #include <wl/platform/platform.h>
 
-static const char* const DIRS[] = { "sd:/games", "sd:/apps/melee", "sd:/", "usb:/games", "usb:/apps/melee", "usb:/" };
+static const char* const DIRS[] = { "sd:/games", "sd:/apps/melee-unlocked", "sd:/", "usb:/games", "usb:/apps/melee-unlocked", "usb:/" };
 
 /* The 1.02 executable's header (Start.dol: its sections' offsets,
  * addresses and sizes) and the disc's name: a mod changes one or the other
@@ -88,6 +88,25 @@ static u32 dol_size(const u8* hdr)
         }
     }
     return end;
+}
+
+/* dvd.c: is it Melee 1.02 itself (its own executable and name)? 1 if so */
+int mods_is_game(const char* path)
+{
+    u8 hdr[0x440];
+    u8 dol[0x100];
+    FILE* f = fopen(path, "rb");
+    int ok = 0;
+    if (f == NULL) {
+        return 0;
+    }
+    if (fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr) && memcmp(hdr, "GALE01", 6) == 0 && hdr[7] == 2 &&
+        fseek(f, (long) be32(hdr + 0x420), SEEK_SET) == 0 && fread(dol, 1, sizeof(dol), f) == sizeof(dol)) {
+        ok = memcmp(dol, VANILLA_DOL_HEADER, sizeof(dol)) == 0 &&
+             strncmp((const char*) hdr + 0x20, VANILLA_TITLE, 0x40) == 0;
+    }
+    fclose(f);
+    return ok;
 }
 
 /* Is it Melee 1.02 with another executable? Fills `m`; 1 if so */

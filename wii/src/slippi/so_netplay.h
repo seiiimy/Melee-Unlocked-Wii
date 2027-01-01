@@ -29,6 +29,7 @@
 #define SO_NETPLAY_H
 
 #include "global.h"
+#include "so_mu_wire.h"
 #include "so_mm.h"
 #include "so_pads.h"
 
@@ -81,7 +82,10 @@ typedef struct {
 	u32 acks_sent, acks_received;
 	u32 resends;	/* pad packets sent without a new pad */
 	u32 suggestions_ignored;	/* 3.7.0 input suggestions (0x87) */
+	u32 suggestions_sent;	/* this Wii's own (Early inputs), as 3.7.0's mid inputs */
+	u32 early_sent;	/* as Melee Unlocked's early inputs (0xE1) */
 	u32 test_dropped;
+	u32 pad_copies_sent;	/* second copies of pad packets */
 } SoNpStats;
 
 int so_np_init(void);
@@ -110,6 +114,9 @@ u32 so_np_disconnect_reason(void);
 
 /* Resets per-game state before a game starts (StartSlippiGame). */
 void so_np_start_game(void);
+/* 1: every opponent runs mainline Slippi Dolphin (4.0); 0: Ishiiruka (3.x), Melee Unlocked, another Wii, or a mix.
+ * Mainline's newer ENet asks for packets of at most 1392 bytes, Ishiiruka's (and ours) of 1400. */
+int so_np_opponents_mainline(void);
 
 /* Queues our pad (NULL: resend what is not yet acked) and sends every
  * un-acked pad to each opponent (SendSlippiPad). */
@@ -123,10 +130,13 @@ void so_np_send_pads(void);
 /* Lockstep access to an opponent's pads. */
 int so_np_remote_pad(int remote, s32 frame, u8 *out);
 s32 so_np_remote_head_frame(int remote);
+s32 so_np_remote_arrival(int remote, u32 *us);
+void so_np_log_arrivals(void);	/* at a game's end: the opponents' inputs that were lost on the way or late */
 void so_np_remote_checksum(int remote, s32 *frame, u32 *checksum);
 
 /* How far we run ahead of the slowest opponent (CalcTimeOffsetUs). */
 s32 so_np_time_offset_us(void);
+s32 so_np_recent_offset_us(void);
 u32 so_np_ping_us(int remote);
 /* The round trip (ms) as ENet has measured it since connecting, before and
  * between games: the median of its newest readings, the slowest opponent's;
@@ -146,6 +156,8 @@ const SoSelections *so_np_remote_selections(int remote);
 void so_np_send_chat(int message_id);
 /* Returns the last chat message received (0: none) and clears it. */
 int so_np_take_chat(u8 *player_idx);
+/* A Melee Unlocked chat line (YouGame matches), oldest first: 1 with it, else 0. */
+int so_np_take_mu_chat(SoMuChat *out, u8 *player_idx);
 
 void so_np_send_connection_selected(void);
 int so_np_connection_selected(void);
@@ -168,4 +180,13 @@ void so_np_fill_dropped(s32 frame);
 
 void so_np_stats(SoNpStats *out);
 
+/* YouGame Doubles: the next match is one (its build says setup hash and Friends lobby); then the setup hash
+ * Melee Unlocked compares before frame 1 (sent once per value, on the reliable channel) */
+void so_np_doubles_next(int on);
+/* The next so_np_start is a Friends room's match whose rules are personal: the build says so, and the control options
+ * (0xEA, wire version 3) are exchanged: this Wii offers none. */
+void so_np_controls_next(int on);
+/* 1 when an opponent plays with options this Wii can't (tap jump off, tilt stick, movement assists) */
+int so_np_controls_refused(void);
+void so_np_setup_hash(u64 inputs, u64 setup);
 #endif

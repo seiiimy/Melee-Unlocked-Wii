@@ -51,6 +51,10 @@ int so_mutex_init(SoMutex *m)
 }
 void so_mutex_lock(SoMutex *m) { pthread_mutex_lock(&s_mutexes[m->queue]); }
 void so_mutex_unlock(SoMutex *m) { pthread_mutex_unlock(&s_mutexes[m->queue]); }
+int so_in_interrupt(void) { return 0; }
+void so_thread_below_game(int on) { (void)on; }
+void so_vi_irq_hold(void) {}
+void so_vi_irq_release(void) {}
 
 typedef struct { u32 (*entry)(void *); void *arg; } Start;
 static void *thread_main(void *p)
@@ -71,6 +75,12 @@ s32 so_thread_start(u32 (*entry)(void *), void *arg, void *stack_top, u32 stack_
 		return -1;
 	pthread_detach(t);
 	return 1;
+}
+
+/* so_logsend.c is the Wii's only: no log is sent from the host tests */
+void so_logsend_trigger(const char *why)
+{
+	(void)why;
 }
 
 void so_log(const char *fmt, ...)
@@ -98,7 +108,7 @@ int so_resolve(const char *host, u32 *addr)
 	hints.ai_family = AF_INET;
 	if (getaddrinfo(host, NULL, &hints, &res) != 0)
 		return -2;
-	*addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
+	*addr = ntohl(((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr);
 	freeaddrinfo(res);
 	return 0;
 }

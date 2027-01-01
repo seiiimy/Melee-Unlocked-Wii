@@ -10,11 +10,14 @@
 void so_config_defaults(SoConfig *config)
 {
 	memset(config, 0, sizeof(*config));
+	config->input_hold = 1;
+	config->pad_copies = 1;
 	strlcpy(config->user_path, SO_USER_PATH, sizeof(config->user_path));
 	strlcpy(config->mm_host, SO_MM_HOST_DEFAULT, sizeof(config->mm_host));
 	strlcpy(config->yg_site, "https://yougame.co", sizeof(config->yg_site));
 	strlcpy(config->yg_slug, "melee-unlocked", sizeof(config->yg_slug));
 	strlcpy(config->yg_version, "melee-wii", sizeof(config->yg_version));
+	strlcpy(config->yg_system, "linux-x64", sizeof(config->yg_system));
 
 	config->mm_port = SO_MM_PORT_DEFAULT;
 	strlcpy(config->mm_path, SO_MM_PATH_DEFAULT, sizeof(config->mm_path));
@@ -44,7 +47,7 @@ void so_config_apply_link(SoConfig *config, int detected)
 	config->wifi = link == SO_CONNECTION_WIFI;
 	/* The input delay goes with the connection and the opponent's ping,
 	 * unless it is manual (so_client_match_delay):
-	 * until there is an opponent, the least it can be */
+	 * until there is a measured round trip, use two frames */
 	config->delay = config->delay_override ? config->delay_override : so_config_auto_delay(config->wifi, 0);
 	if (config->net_io == SO_NET_IO_AUTO)
 		config->net_io = config->wifi ? SO_NET_IO_POLL : SO_NET_IO_THREADS;
@@ -54,10 +57,11 @@ void so_config_apply_link(SoConfig *config, int detected)
 		config->ack_delay_us = config->wifi ? SO_WIFI_ACK_DELAY_US : 0;
 }
 
+/* Keep Auto fixed for the match. Unknown RTT and wireless links use two
+ * frames. Early input predictions are never required for this choice. */
 u8 so_config_auto_delay(int wifi, u32 ping_ms)
 {
-	u8 delay = ping_ms <= 50 ? 2 : ping_ms <= 100 ? 3 : 4;
-	return wifi ? delay + 1 : delay;
+	return !wifi && ping_ms > 0 && ping_ms <= 20 ? 1 : 2;
 }
 
 /* One of `names` (index = value); "auto" is 0 in every list. */
@@ -116,6 +120,14 @@ static int apply(SoConfig *c, const char *key, const char *value)
 		return copy_value(c->yg_slug, sizeof(c->yg_slug), value);
 	if (!strcmp(key, "yougame_build"))
 		return copy_value(c->yg_build_path, sizeof(c->yg_build_path), value);
+	if (!strcmp(key, "yougame_system"))
+		return copy_value(c->yg_system, sizeof(c->yg_system), value);
+	if (!strcmp(key, "yougame_compat"))
+		return copy_value(c->yg_compat, sizeof(c->yg_compat), value);
+	if (!strcmp(key, "yougame_guest")) {
+		c->yg_guest = value[0] == '1';
+		return 0;
+	}
 	if (!strcmp(key, "yougame_build_sha"))
 		return copy_value(c->yg_build_sha, sizeof(c->yg_build_sha), value);
 	if (!strcmp(key, "mm_path"))
@@ -197,7 +209,14 @@ static int apply(SoConfig *c, const char *key, const char *value)
 	RANGED("chat", chat, 0, 1)
 	RANGED("rumble", rumble, 0, 1)
 	RANGED("test_drop_pct", test_drop_pct, 0, 90)
+	RANGED("input_hold", input_hold, 0, 1)
+	RANGED("pad_copies", pad_copies, 0, 1)
+	RANGED("test_rx_drop_pct", test_rx_drop_pct, 0, 90)
 	RANGED("test_rx_delay_ms", test_rx_delay_ms, 0, 500)
+	RANGED("test_late_us", test_late_us, 0, 16000)
+	RANGED("test_work_us", test_work_us, 0, 16000)
+	RANGED("test_lead_us", test_lead_us, 0, 40000)
+	RANGED("test_spike_frames", test_spike_frames, 0, 6)
 	RANGED("test_rx_stall_ms", test_rx_stall_ms, 0, 1000)
 	RANGED("test_stage", test_stage, 0, 0x3F)
 	RANGED("test_slow_save_us", test_slow_save_us, 0, 60000)
@@ -253,6 +272,15 @@ void so_config_parse(SoConfig *config, const char *text, u32 len)
 	}
 }
 
+/* (1.2.72) " (Wii test)" at a name's end reads " (Wii)" (owner 12-19) */
+static void wii_label(char *name)
+{
+	static const char from[] = " (Wii test)";
+	size_t n = strlen(name), f = sizeof(from) - 1;
+	if (n >= f && strcmp(name + n - f, from) == 0)
+		strcpy(name + n - f, " (Wii)");
+}
+
 int so_user_parse(SoUser *user, const char *text, u32 len)
 {
 	SoJson doc;
@@ -269,6 +297,7 @@ int so_user_parse(SoUser *user, const char *text, u32 len)
 	so_json_get_string(&doc, "playKey", user->play_key, sizeof(user->play_key), "");
 	so_json_get_string(&doc, "connectCode", user->connect_code, sizeof(user->connect_code), "");
 	so_json_get_string(&doc, "displayName", user->display_name, sizeof(user->display_name), "");
+	wii_label(user->display_name);
 	if (!user->uid[0] || !user->play_key[0] || !strchr(user->connect_code, '#'))
 		return -2;
 	return 0;

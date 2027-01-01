@@ -198,6 +198,9 @@ set_source_files_properties("${CMAKE_BINARY_DIR}/sdk/ax/AXVPB.c" PROPERTIES
 set_source_files_properties("${CMAKE_BINARY_DIR}/sdk/ax/AXOut.c"
     "${CMAKE_BINARY_DIR}/sdk/dsp/dsp_task.c" PROPERTIES
     COMPILE_DEFINITIONS "DSPCheckMailToDSP=melee_wii_dsp_mail_to_dsp;DSPCheckMailFromDSP=melee_wii_dsp_mail_from_dsp")
+# The audio's frames inside rollback's savestates (AXOut.c, AXAux.c: MELEE_WII_AX_DEFER)
+set_property(SOURCE "${CMAKE_BINARY_DIR}/sdk/ax/AXOut.c" "${CMAKE_BINARY_DIR}/sdk/ax/AXAux.c"
+    APPEND PROPERTY COMPILE_DEFINITIONS "MELEE_WII_AX_DEFER=1")
 
 # wiilib: files, the log, the buttons, the stop screen, and the GameCube disc
 # reader
@@ -213,13 +216,15 @@ list(REMOVE_ITEM _port_sources "${_melee_root}/wii/src/main.c"
                                 "${_melee_root}/wii/src/launcher.c"
                                 "${_melee_root}/wii/src/launcher_settings.c"
                                 "${_melee_root}/wii/src/classic.c"
+                                "${_melee_root}/wii/src/gcadapter.c"
                                 "${_melee_root}/wii/src/mmu_track.c"
                                 "${_melee_root}/wii/src/copy.c"
                                 "${_melee_root}/wii/src/stall.c"
                                 "${_melee_root}/wii/src/wifi.c"
                                 "${_melee_root}/wii/src/diag_dirty.c"
                                 "${_melee_root}/wii/src/diag_watch.c"
-                                "${_melee_root}/wii/src/fused.c")
+                                "${_melee_root}/wii/src/fused.c"
+                                "${_melee_root}/wii/src/hud.c")
 if(MELEE_ORIG_CODE)
     list(REMOVE_ITEM _port_sources "${_melee_root}/wii/src/mtx_ps.c")
 endif()
@@ -276,9 +281,11 @@ add_library(melee_port_ogc STATIC
     "${_melee_root}/wii/src/os_irq.c"
     "${_melee_root}/wii/src/cache.c"
     "${_melee_root}/wii/src/classic.c"
+                                "${_melee_root}/wii/src/gcadapter.c"
     "${_melee_root}/wii/src/mmu_track.c"
     "${_melee_root}/wii/src/copy.c"
     "${_melee_root}/wii/src/stall.c"
+    "${_melee_root}/wii/src/mutex_guard.c"
     "${_melee_root}/wii/src/wifi.c"
     "${_melee_root}/wii/src/diag_dirty.c"
     "${_melee_root}/wii/src/diag_watch.c"
@@ -286,6 +293,7 @@ add_library(melee_port_ogc STATIC
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/launcher.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/launcher_settings.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/overlay.c>
+    $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/hud.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/fptest.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_melee_root}/wii/src/fused.c>
     $<$<BOOL:${MELEE_ORIG_CODE}>:${_launcher_sources}>)
@@ -339,6 +347,9 @@ if(MELEE_ORIG_CODE)
                 --redirect mnMain_Scene_OnFrame:mn_8022F218:melee_wii_menu_frame
                 --redirect gm_Scene_DebugMenu_OnEnter:un_80304168:melee_wii_menu_open
                 --redirect un_80303AC4:un_803039A4:melee_wii_menu_stick
+                # Online Play's description box: the row's words and "Z: Slippi" (wii/src/online_switch.c)
+                --redirect fn_8022AFEC:mn_80229A7C:melee_wii_menu_describe
+                --redirect mn_8022B3A0:GObj_InitUserData:melee_wii_menu_panel
                 # 20XX's "Disable all music" (wii/src/mod_songs.c)
                 --redirect lbAudioAx_80023F28:fn_80023ED4:melee_wii_song_play
                 # 20XX's shield colours (wii/src/mod_fighters.c)
@@ -364,6 +375,13 @@ if(MELEE_ORIG_CODE)
                 # the frame's wait, which turns interrupts on again should they
                 # have been left off (wii/src/stall.c)
                 --redirect lb_80019894:OSDisableInterrupts:melee_wii_frame_wait_irq_off
+                # the frame loop's wait for the pad queue, watched (the online
+                # silent freeze, wii/src/os_alarm.c)
+                --redirect gm_801A4D34:lb_80019894:melee_wii_pad_queue_loop
+                # the name tags' step: where each port's tag is, for the DEV
+                # tag over it (wii/src/hud.c)
+                --redirect fn_802FCC44:Player_LoadPlayerCoords:melee_wii_tag_coords
+                --redirect fn_802FCC44:lbVector_WorldToScreen:melee_wii_tag_screen
                 --elf "${MELEE_DECOMP_ROOT}/build/GALE01/main.elf"
         DEPENDS "${_melee_root}/wii/tools/orig_image.py" "${_decomp_dol}"
                 "${MELEE_DECOMP_ROOT}/config/GALE01/symbols.txt"
@@ -382,7 +400,7 @@ if(MELEE_ORIG_CODE)
         wiilib::platform wiilib::gcm ${DEVKITPRO}/portlibs/ppc/lib/libz.a)
     target_link_options(melee PRIVATE
         -Wl,-Map,${CMAKE_BINARY_DIR}/melee.map
-        -Wl,--wrap=vsnprintf
+        -Wl,--wrap=vsnprintf -Wl,--wrap=KMutexLock -Wl,--wrap=KMutexUnlock
         # (the port runs in MEM2, the game in MEM1: the linker adds long
         # branches where the port's code calls the game's)
         -Wl,--relax
@@ -399,7 +417,7 @@ else()
         -Wl,--end-group
         wiilib::platform wiilib::gcm ${DEVKITPRO}/portlibs/ppc/lib/libz.a)
     target_link_options(melee PRIVATE -Wl,-Map,${CMAKE_BINARY_DIR}/melee.map
-        -Wl,--wrap=vsnprintf)
+        -Wl,--wrap=vsnprintf -Wl,--wrap=KMutexLock -Wl,--wrap=KMutexUnlock)
 
     # The game's data where the GameCube's DOL has it (wii/tools/data_layout.py):
     # the sources rely on its order and its alignment. The script is devkitPPC's
@@ -426,3 +444,14 @@ add_dependencies(melee melee_layout)
 target_link_options(melee PRIVATE "-specs=${_melee_specs}")
 set_property(TARGET melee APPEND PROPERTY LINK_DEPENDS "${_melee_layout}")
 ogc_create_dol(melee)
+if(MELEE_ORIG_CODE)
+    set(_loader_image "${_melee_root}/wii/tools/loader_image.py")
+    set_property(TARGET melee APPEND PROPERTY LINK_DEPENDS "${_loader_image}")
+    add_custom_command(TARGET melee POST_BUILD
+        COMMAND Python3::Interpreter "${_loader_image}" "${CMAKE_BINARY_DIR}/melee.dol"
+        VERBATIM)
+endif()
+option(MU_USB_LAN "Experimental native Realtek and ASIX USB network drivers" ON)
+if(MU_USB_LAN)
+    add_subdirectory("${_melee_root}/wii/src/usb_lan" "${CMAKE_BINARY_DIR}/usb_lan")
+endif()

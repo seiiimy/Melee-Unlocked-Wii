@@ -28,11 +28,18 @@ servers), **Wii** (a real console). No live match and no real-Wii test has been 
 | 9 Packaging | SD zip from `make_release.py` (`out/melee-wii-v1.1.1.zip`) | Dolphin |
 
 ## Blockers (outside this repo)
-1. **YouGame must register the Wii build** (boot.dol by SHA-256, `system=wii-ppc`) for Melee Unlocked, and let
-   copies without the app (`links:false`) use ticket and rooms. Until then the search answers "YouGame doesn't
-   recognise this copy". No other platform is claimed.
-2. **Staging access** (`staging.yougame.co`) for tests, as the plan requires before production.
-3. Ranked: YouGame's approval to rate Wii matches (staging only until then).
+1. ~~YouGame must register the Wii build~~ (12-10, Hero88go): not needed. The site stands Melee Unlocked's live
+   build in for a copy it names no build for when asked with a version and a system it has (`by: "listing"`,
+   as yougame-native's host.cpp does); the Wii asks so (`yougame_system`, default `linux-x64`). Live on
+   yougame.co: the stand-in, guest tickets, the queue, the room, the punch and the room relay between two Wii
+   clients (the client code built natively).
+2. Room keys: Melee Unlocked's releases are Squad Strike builds, whose keys end in `-sq`; the Wii's were the
+   plain keys, so it met only other Wiis. Fixed (`mu-any-p2-sq`, `mu-any-p2-rb58b00f4-sq`), checked against
+   Melee Unlocked's own key code. A real Melee Unlocked game and the Wii client met in one pool on the test
+   site and agreed on the room relay.
+3. A whole Wii game in Dolphin against Melee Unlocked is not proven: on an invisible desktop (no test window on
+   screen) Dolphin 2609b stops presenting and the game stalls after its memory card writes; needs a visible
+   Dolphin or a Wii.
 
 ## Findings that shape the next work
 - `yougame-native/online` (`yougame_online`, MIT) is YouGame's own client for games started **without the app**

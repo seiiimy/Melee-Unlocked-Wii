@@ -8,7 +8,7 @@ poll, as if the player typed it on a phone. Never the real site.
 
 usage: yg_fixture.py MU_CHECKOUT --portfile F [--known SHA256 ...]
 """
-import hashlib, json, secrets, sys, time
+import hashlib, json, secrets, sys, threading, time
 from urllib.parse import parse_qs
 
 mu = sys.argv[1]
@@ -76,7 +76,12 @@ def route(self, method, path, query, headers, body):
             s.log(route='device-approved', user=d['user']['id'])
             return 200, tokens(d['user'])
         if g == 'refresh_token':
-            u = refresh.pop(form.get('refresh_token', ''), None)   # rotates: the old one is spent
+            given = form.get('refresh_token', '')
+            u = refresh.pop(given, None)   # rotates: the old one is spent
+            if u is None and given.startswith('fixture-signed-in:'):
+                # a copy signed in before the test (the launcher's YouGame account): a sign-in kept on its card
+                name = given.split(':', 1)[1][:24] or 'wii'
+                u = {'id': f'user-{name}', 'email': f'{name}@test', 'code': f'{name.upper()[:4]}#1', 'name': name}
             s.log(route='refresh', ok=bool(u))
             return (200, tokens(u)) if u else (400, {'error': 'invalid_grant'})
         return 400, {'error': 'unsupported_grant_type'}
@@ -108,9 +113,160 @@ def websocket(self, sock, path, query, headers):
             except OSError:
                 pass
         threading.Timer(DROP_AFTER, cut).start()
-    return orig_ws(self, sock, path, query, headers)
+    try:
+        return orig_ws(self, sock, path, query, headers)
+    finally:
+        if sock in socks and path.startswith('/room/'):
+            c = socks[sock]
+            with fake_site.STATE.lock:
+                for r in fake_site.STATE.rooms.values():
+                    if c in r.get('conns', []):
+                        r['conns'] = [x for x in r['conns'] if x is not c]
+            ranked_leave(c)
 
 
-fake_site.Handler.route = route
+# ---- Ranked: a MODEL of the rooms Worker's ranked set, as Melee Unlocked's yougame_ranked.h describes it
+# (rooms/game-lobby.ts): the host's begin starts the match; a game settles when both seats report the same
+# outcome (else void); the set's result comes when both send the same finish. Test only, never the real
+# server: it checks that the Wii sends what that description asks, in order. Every settled set is logged as
+# route=ranked-result with the winner the room recorded.
+orig_ticket_route = fake_site.Handler.route
+
+
+def ranked_route(self, method, path, query, headers, body):
+    status, answer = orig_ticket_route(self, method, path, query, headers, body)
+    if path == '/api/multiplayer/ticket' and method == 'POST' and status == 200:
+        q = json.loads(body or '{}')
+        if q.get('ranked') is True or q.get('queue') == 'ranked':
+            # the set's contract back, as the ticket route does for a ranked search (Melee Unlocked's bridge
+            # sends it inside mpTicket's own fields)
+            answer.update({'bestOf': q.get('bestOf', 3), 'winsRequired': q.get('winsRequired', 2),
+                           'rulesVersion': q.get('rulesVersion', 'mu-ranked-1'), 'queue': 'ranked'})
+            fake_site.STATE.log(route='ranked-ticket', compat=(q.get('lobby') or {}).get('compatibility'),
+                                bestOf=q.get('bestOf'), rules=q.get('rulesVersion'))
+    return status, answer
+
+
+socks = {}   # socket -> Conn
+orig_conn_init = fake_site.Conn.__init__
+
+
+def conn_init(self, sock, cid):
+    orig_conn_init(self, sock, cid)
+    socks[sock] = self
+
+
+sets = {}    # room code -> the set's state
+conn_room = {}   # connection id -> the ranked room it played in
+
+
+def ranked_frame(conn, m):
+    s = fake_site.STATE
+    with s.lock:
+        code = next((c for c, r in s.rooms.items() if conn in r.get('conns', [])), None)
+        if code is None:
+            return
+        room = s.rooms[code]
+        conns = list(room['conns'])
+        st = sets.setdefault(code, {'match': None, 'reports': {}, 'settled': {}, 'finish': {}, 'result': False, 'lock': threading.Lock()})
+    conn_room[conn.id] = code
+    with st['lock']:   # one frame at a time per room, as the Worker settles them
+        ranked_frame_locked(conn, m, s, code, room, conns, st)
+
+
+def ranked_frame_locked(conn, m, s, code, room, conns, st):
+    t = m.get('t')
+    me = fake_site.player_of(conn.id)
+    out = []
+    if t == 'begin':
+        if conn.id != room.get('host'):
+            conn.send({'t': 'refused', 'action': 'begin', 'error': 'Only the host can begin'})
+        elif not st['match']:
+            st['match'] = 'm-' + code
+            out.append({'t': 'start', 'matchId': st['match']})
+            s.log(route='ranked-begin', room=code, revision=m.get('revision'))
+    elif t in ('game-start', 'game-report', 'finish') and m.get('matchId') != st['match']:
+        conn.send({'t': 'refused', 'action': t, 'id': m.get('id'), 'code': 'not_started'})
+    elif t == 'game-report':
+        gid = m.get('id')
+        if gid in st['settled']:
+            conn.send({'t': 'refused', 'action': t, 'id': gid, 'code': 'already_recorded'})
+        else:
+            st['reports'].setdefault(gid, {})[me] = 'void' if m.get('void') else m.get('winner')
+            r = st['reports'][gid]
+            s.log(route='ranked-report', room=code, id=gid, by=me, outcome=r[me], detail=m.get('detail'))
+            if len(r) == 2:
+                a, b = r.values()
+                players = [fake_site.player_of(c.id) for c in conns]
+                if a == b and a != 'void':
+                    st['settled'][gid] = a
+                    out.append({'t': 'game-result', 'matchId': st['match'], 'id': gid,
+                                'ranking': [a] + [p for p in players if p != a]})
+                else:
+                    st['settled'][gid] = None
+                    out.append({'t': 'game-result', 'matchId': st['match'], 'id': gid, 'void': True, 'ranking': players})
+                s.log(route='ranked-game', room=code, id=gid, winner=st['settled'][gid])
+    elif t == 'finish' and not st['result']:
+        st['finish'][me] = 'void' if m.get('void') else m.get('winner')
+        if len(st['finish']) == 2:
+            a, b = st['finish'].values()
+            winner = a if a == b and a != 'void' else None
+            st['result'] = True
+            out.append({'t': 'result', 'matchId': st['match'], 'queue': 'ranked', 'ranking': [winner] if winner else [],
+                        'void': winner is None})
+            wins = {}
+            for g, w in st['settled'].items():
+                if w: wins[w] = wins.get(w, 0) + 1
+            s.log(route='ranked-result', room=code, winner=winner, games=len(st['settled']), wins=wins)
+    for f in out:
+        for c in conns:
+            c.send(f)
+
+
+orig_read_frame = fake_site.read_frame
+
+
+def read_frame(sock):
+    op, data = orig_read_frame(sock)
+    if op == 1 and sock in socks:
+        try:
+            m = json.loads(data.decode('utf-8', 'replace'))
+            if m.get('t') in ('begin', 'game-start', 'game-report', 'finish'):
+                ranked_frame(socks[sock], m)
+        except ValueError:
+            pass
+    return op, data
+
+
+def ranked_leave(conn):
+    # the Worker's leave rule (MATCH_RECONNECT_MS): a seat gone this long from a started, unfinished set
+    # hands it to the seat still there
+    s = fake_site.STATE
+    code = conn_room.get(conn.id)
+    if code is None or not sets[code]['match'] or sets[code]['result']:
+        return
+    left = fake_site.player_of(conn.id)
+
+    def award():
+        st = sets[code]
+        with st['lock']:
+            if st['result']:
+                return
+            with s.lock:
+                stay = [c for c in s.rooms[code]['conns'] if fake_site.player_of(c.id) != left]
+            if not stay:
+                return
+            winner = fake_site.player_of(stay[0].id)
+            st['result'] = True
+            s.log(route='ranked-result', room=code, winner=winner, games=len(st['settled']), why='leave rule')
+            for c in stay:
+                c.send({'t': 'result', 'matchId': st['match'], 'queue': 'ranked', 'ranking': [winner], 'void': False})
+    threading.Timer(15.0, award).start()
+
+
+fake_site.Conn.__init__ = conn_init
+fake_site.read_frame = read_frame
+fake_site.Handler.route = lambda self, *a: ranked_route(self, *a)
+orig_ticket_route = route
 fake_site.Handler.websocket = websocket
 fake_site.main()

@@ -4,6 +4,7 @@
  * needs is there (its folder, the account, its files), and starts Slippi
  * (wii/src/slippi/so_wii.c). */
 
+#include "launcher/yougame.h"
 #include "launcher.h"
 
 #include <dirent.h>
@@ -156,6 +157,7 @@ void launcher_mod_start(const LauncherSettings* s, void (*progress)(const char* 
 
 /* launcher/ui.c: the screen; returns with the settings to start with */
 int launcher_ui(LauncherSettings* settings);
+void launcher_art_free(void); /* launcher/ui.c: its pictures, before the game */
 
 void melee_wii_launch(void)
 {
@@ -167,11 +169,42 @@ void melee_wii_launch(void)
     /* A USB drive, for a mod's image or cheats on it: the disc's
      * own lookup (dvd.c) mounts it only when the SD card has no image */
     wl_platform_fs_mount(WL_DEVICE_USB);
+    {
+        void melee_wii_gca_start(void); /* gcadapter.c: GameCube controllers on a Wii U's adapter, from here on */
+        melee_wii_gca_start();
+    }
     launcher_settings_load(&s, LAUNCHER_SETTINGS);
     before = s;
+    {
+        void melee_wii_disc_prefer_usb(int on);
+        melee_wii_disc_prefer_usb(s.game_from);
+    }
     /* written only when changed: the fewer writes to the card the better */
-    if (launcher_ui(&s) == 0 && memcmp(&before, &s, sizeof(s)) != 0) {
-        launcher_settings_save(&s, LAUNCHER_SETTINGS);
+    {
+        void melee_wii_game_check_all(int on);
+        int ui = launcher_ui(&s);
+        melee_wii_game_check_all(0);
+        launcher_art_free();
+        if (ui == 0 && memcmp(&before, &s, sizeof(s)) != 0) {
+            launcher_settings_save(&s, LAUNCHER_SETTINGS);
+        }
+        if (s.game_from != before.game_from && s.mode != LAUNCH_MOD) {
+            /* "Game from" changed: the game's image from there */
+            void melee_wii_disc_prefer_usb(int on);
+            int melee_wii_disc_reopen(void);
+            melee_wii_disc_prefer_usb(s.game_from);
+            if (melee_wii_disc_reopen() < 0) {
+                melee_wii_fatal("No copy of the game was found on the %s or the other.",
+                                s.game_from ? "USB drive" : "SD card");
+            }
+        }
+    }
+
+    {
+        /* (pad.c: the buttons, in every mode) */
+        extern int melee_wii_remap[REMAP_BUTTONS], melee_wii_remap_port;
+        memcpy(melee_wii_remap, s.remap, sizeof(melee_wii_remap));
+        melee_wii_remap_port = s.remap_port;
     }
 
     if (s.mode == LAUNCH_MOD) {
@@ -196,9 +229,10 @@ void melee_wii_launch(void)
         }
         {
             /* (pad.c: 20XX's own widescreen for the Screen setting) */
-            extern int melee_wii_mod_wide;
+            extern int melee_wii_mod_wide, melee_wii_picture_wide;
             melee_wii_mod_wide = s.screen == SO_WII_SCREEN_WIDE ||
                                  (s.screen == LAUNCH_SCREEN_AUTO && CONF_GetAspectRatio() == CONF_ASPECT_16_9);
+            melee_wii_picture_wide = melee_wii_mod_wide || s.screen == SO_WII_SCREEN_WIDE_SHUTTERS;
         }
         if (s.cheats) {
             load_cheats();
@@ -212,6 +246,12 @@ void melee_wii_launch(void)
     snprintf(so.root, sizeof(so.root), "%s", LAUNCHER_SLIPPI);
     so.controller_fix = s.controller_fix;
     so.lag = s.lag_reduction;
+    so.fast_poll = s.fast_poll;
+    so.early_inputs = s.early_inputs;
+    so.net_overlay = s.net_overlay;
+    so.dev_tag = s.dev_tag;
+    so.taunt_emoji = s.taunt_emoji;
+    so.css_code = s.css_code;
     so.pal = s.pal;
     so.mods = s.mods;
     so.stages = s.stages;
@@ -225,6 +265,13 @@ void melee_wii_launch(void)
     so.screen = s.screen != LAUNCH_SCREEN_AUTO           ? s.screen
                 : CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? SO_WII_SCREEN_WIDE
                                                             : SO_WII_SCREEN_OFF;
+    {
+        extern int melee_wii_picture_wide;
+        melee_wii_picture_wide = so.screen != SO_WII_SCREEN_OFF;
+        WL_LOG_I("launcher", "screen: %s (setting %d, Wii Settings %s)",
+                 so.screen == SO_WII_SCREEN_WIDE ? "widescreen" : so.screen == SO_WII_SCREEN_OFF ? "original 73:60" : "16:9, 4:3 inside",
+                 s.screen, CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? "16:9" : "4:3");
+    }
     so.safety = s.safety;
     so.replays = s.replays && (so.online || s.offline_record);
     so.console = s.console && (so.online || s.offline_record);
@@ -244,6 +291,19 @@ void melee_wii_launch(void)
     }
     if (CONF_GetNickName((u8*) so.nickname) <= 0 || so.nickname[0] == '\0') {
         snprintf(so.nickname, sizeof(so.nickname), "Wii");
+    }
+    {
+        /* owner 12-11: no YouGame account linked: Online Play opens on Slippi's page (Z says to link
+         * one in the launcher), when Slippi is set up */
+        char name[48];
+        if (so.online && so.provider == 1 && yg_account(name, sizeof(name)) <= 0 && launcher_slippi_folder() >= 0) {
+            so.provider = 0;
+        }
+        /* MtnDewBatman 12-11 ("I only see Unranked"): signed in to YouGame, Online Play opens on YouGame's
+         * page, where Ranked is (Slippi's page has no Ranked on the Wii; Z still switches) */
+        else if (so.online && yg_account(name, sizeof(name)) > 0) {
+            so.provider = 1;
+        }
     }
     if (so.online && so.provider == 0 && launcher_slippi_folder() < 0) {
         /* (user.json gone since Slippi was last used: Online Play opens on

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The numbers asked of a crossplay test, from the Diagnostics setting's records
-(sd:/apps/melee/logs/diag/game-*.bin, read by gamelog.py) and, for desyncs and
-the match's transport, the client's log (sd:/apps/melee/logs/log.txt).
+(sd:/apps/melee-unlocked/logs/diag/game-*.bin, read by gamelog.py) and, for desyncs and
+the match's transport, the client's log (sd:/apps/melee-unlocked/logs/log.txt).
 
     yg_report.py [--log LOG.txt] GAME.bin...
 

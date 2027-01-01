@@ -1,4 +1,4 @@
-/* Slippi's folder for the launcher (LAUNCHER_SLIPPI: sd:/apps/melee/slippi):
+/* Slippi's folder for the launcher (LAUNCHER_SLIPPI: sd:/apps/melee-unlocked/slippi):
  *
  *   netplay.gct            the online codeset (Slippi Dolphin's, without its
  *                          music hooks)
@@ -178,6 +178,15 @@ static int json_string(const char* json, const char* key, char* out, int size)
     return 0;
 }
 
+/* Seimy 12-11: clearing the Slippi account (the launcher's YouGame account
+ * screen, Y): user.json goes */
+int slippi_forget_account(void)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/user.json", ROOT);
+    return remove(path);
+}
+
 int slippi_account(char* name, int name_size, char* code, int code_size)
 {
     char path[96];
@@ -195,6 +204,14 @@ int slippi_account(char* name, int name_size, char* code, int code_size)
         if (json_string(json, "uid", uid, sizeof(uid)) == 0 && uid[0] &&
             json_string(json, "playKey", key, sizeof(key)) == 0 && key[0]) {
             json_string(json, "displayName", name, name_size);
+            {
+                /* (1.2.72) " (Wii test)" at the end reads " (Wii)" */
+                static const char from[] = " (Wii test)";
+                size_t n = strlen(name), f = sizeof(from) - 1;
+                if (n >= f && strcmp(name + n - f, from) == 0) {
+                    strcpy(name + n - f, " (Wii)");
+                }
+            }
             json_string(json, "connectCode", code, code_size);
         }
         memset(key, 0, sizeof(key));

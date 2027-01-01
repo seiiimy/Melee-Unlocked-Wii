@@ -13,6 +13,7 @@
 #define SO_YG_H
 #include "global.h"
 #include "so_mm.h"
+#include "so_yg_dbl.h"
 
 enum { SO_PROVIDER_SLIPPI = 0, SO_PROVIDER_YOUGAME = 1 };
 
@@ -25,6 +26,15 @@ int so_yg_phase(void);
 SoMmState so_yg_state(void);
 const char *so_yg_error(void);
 const SoMatchResult *so_yg_result(void);
+
+/* Doubles: the fighter this player picked on the select (the home's pick), before the search */
+void so_yg_doubles_pick(int ch, int color);
+/* Doubles: the setup the match room froze, once matched (NULL otherwise): so_exi.c writes it into the game */
+const SoYgdPlan *so_yg_doubles_plan(void);
+/* A Friends room's match has ended and its room is still open: 1, and the search goes on in it (SO_MM_SEARCHING) */
+int so_yg_room_hold(void);
+/* The player locked in for the next match there */
+void so_yg_room_go(int ch, int color);
 
 /* A Slippi connect code as the game hands it over (full-width Shift-JIS)
  * in ASCII ("ABCD#123"); "" when it has other characters. */

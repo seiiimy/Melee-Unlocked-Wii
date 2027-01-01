@@ -11,6 +11,21 @@ for cc in gcc powerpc-linux-gnu-gcc; do
 	$cc -std=gnu99 -O2 -Wall -I$T -I$S -o $B/yg_msg_test.$cc $T/yg_msg_test.c $S/so_yg_msg.c $S/so_json.c $S/so_util.c
 done
 $B/yg_msg_test.gcc
+# Cancelled or superseded HTTP responses cannot revive searches or upload outages.
+gcc -std=gnu99 -O2 -flto -fwhole-program -I$T -I$S -Ilibs/bearssl/inc \
+    $T/yg_cancel_test.c -o $B/yg_cancel_test
+$B/yg_cancel_test
+# Ranked's best-of-3 set (so_yg_ranked.c, Melee Unlocked's Set cases), native and big-endian
+for cc in gcc powerpc-linux-gnu-gcc; do
+	$cc -std=gnu99 -O2 -Wall -Wextra -I$T -I$S -o $B/yg_ranked_test.$cc $T/yg_ranked_test.c $S/so_yg_ranked.c $S/so_json.c $S/so_util.c
+done
+$B/yg_ranked_test.gcc
+$Q $B/yg_ranked_test.powerpc-linux-gnu-gcc
+# Melee Unlocked's own code on what a YouGame match adds: Ranked's key and digest, chat lines, the build message
+gcc -std=gnu99 -O2 -Wall -Wextra -I$T -I$S -c $S/so_mu_wire.c -o $B/so_mu_wire.o
+g++ -std=c++17 -DMU_SQUAD=1 -DYOUGAME_RANKED_BRANCH=1 -I$MU/port/runtime/hle -I$MU/port/runtime -I$MU/port/third_party -I$S -I$T \
+	$T/yg_mu_ext_check.cpp $B/so_mu_wire.o -o $B/yg_mu_ext_check
+$B/yg_mu_ext_check
 # the Online Play screen's Z: Slippi / YouGame (so_provider.c), native and big-endian
 gcc -std=gnu99 -O2 -Wall -Wextra -I$S -o $B/yg_provider_test.gcc $T/yg_provider_test.c $S/so_provider.c
 powerpc-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -I$S -o $B/yg_provider_test.ppc $T/yg_provider_test.c $S/so_provider.c

@@ -23,9 +23,16 @@ static mutex_t g_write_mutex = LWP_MUTEX_NULL;
 static lwp_t g_thread = LWP_THREAD_NULL;
 static uint8_t g_stack[8 * 1024] __attribute__((aligned(32)));
 
+/* Optional network diagnostics. Never recurse into logging or touch the card. */
+void wl_fault_line(const char *line) __attribute__((weak));
+
 static void sink(void *user, WlLogLevel level, const char *tag, const char *line) {
     static const char letters[] = "EWID";
     (void)user;
+    if (wl_fault_line && (line[0] == 'c' || line[0] == 's') && tag && !strcmp(tag, "melee") &&
+        (!strncmp(line, "crash: ", 7) || !strncmp(line, "stall: ", 7))) {
+        wl_fault_line(line);
+    }
     char text[600];
     int n = snprintf(text, sizeof text, "[%c][%s] %s", letters[level], tag, line);
     if (n < 0) {
@@ -127,7 +134,11 @@ void wl_platform_log_init(const char *sd_dir) {
         return;
     }
     LWP_MutexInit(&g_write_mutex, false);
-    LWP_CreateThread(&g_thread, writer_main, NULL, g_stack, sizeof g_stack, 20);
+    // 120 (20 until 1.2.31): above the online threads (110), which on Wi-Fi poll their sockets; at 20 the
+    // writer could sit behind them holding the card's lock and the log's, and the game's file reads and the
+    // freeze watcher's report waited for it: a real Wii froze silently as matches started (MtnDewBatman 12-11).
+    // It sleeps a second between writes of a few KB, below the game's thread (124).
+    LWP_CreateThread(&g_thread, writer_main, NULL, g_stack, sizeof g_stack, 120);
 }
 
 void wl_platform_log_shutdown(void) {

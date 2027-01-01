@@ -2,7 +2,9 @@
  * Peer-to-peer netplay (see so_netplay.h). Function names in comments refer
  * to Slippi Dolphin's SlippiNetplayClient, which this follows step by step.
  */
+#include "so_suggest.h"
 #include "so_netplay.h"
+#include "mu_pad_copies.h"
 #include "so_gamelog.h"
 #include "so_alloc.h"
 #include "so_platform.h"
@@ -10,6 +12,9 @@
 #include "so_util.h"
 #include "string.h"
 #include "enet/enet.h"
+#include "so_mu_wire.h"	/* Melee Unlocked's build and chat lines */
+#include "so_yg.h"
+#include "so_ygws.h"
 
 #define CONNECT_TIMEOUT_MS 8000
 #define MAX_CONNECTIONS 16
@@ -24,7 +29,7 @@ enum {
 	MSG_CHAT = 0x84,
 	MSG_GAME_PREP_STEP = 0x85,
 	MSG_SYNCED_STATE = 0x86,
-	MSG_PAD_SUGGESTION = 0x87,	/* 3.7.0: mid-frame input hints (ignored) */
+	MSG_PAD_SUGGESTION = 0x87,	/* 3.7.0: mid-frame input hints (opt-in) */
 	MSG_PLAYER_DROP = 0x88,	/* 3.7.0: what we have of a player we lost */
 };
 
@@ -82,8 +87,21 @@ typedef struct {
 
 	/* game */
 	int game_started;
+	s32 last_pad_frame;	/* the newest pad frame sent (Early inputs stamps the one after) */
 	SoLocalPads local_pads;
 	SoRemotePads remote_pads[SO_REMOTE_MAX];
+	/* the newest pad packet once more (mu_pad_copies.h): when (0: none waiting), and which copy */
+	u64 copy_due_us;
+	int copy_number;
+	u32 copy_len;
+	u8 copy[1500];
+	/* this game's inputs from each opponent, those whose own packets were lost (they came with a later frame's), and
+	 * those more than 10 ms later than usual */
+	struct {
+		u32 inputs, lost, saved, late, late_run;
+		s32 usual_us, measured;
+	} arrivals[SO_REMOTE_MAX];
+	volatile u32 head_us[SO_REMOTE_MAX];	/* when its newest input came */
 	SoAckTimers ack_timers[SO_REMOTE_MAX];
 	SoTimeSync time_sync[SO_REMOTE_MAX];
 	s32 last_frame[SO_REMOTE_MAX];	/* lastFrameTiming */
@@ -108,6 +126,28 @@ typedef struct {
 	SoGamePrepStep prep[PREP_QUEUE];
 	u32 prep_head, prep_count;
 	SoSyncedState synced[SO_REMOTE_MAX];
+
+	/* A YouGame match: Melee Unlocked's build message to each opponent once
+	 * connected (chat lines; Ranked's rules digest), its chat lines kept for
+	 * the screen (so_np_take_mu_chat) */
+	u8 mu_build, mu_ranked, mu_build_sent;
+	/* YouGame Doubles (Melee Unlocked's Friends lobby match): the build says setup hash and Friends lobby,
+	 * and the setup hash (0xE6) goes out before frame 1, as Melee Unlocked's lobby matches demand */
+	u8 mu_doubles, hash_have, hash_sent;
+	u8 mu_controls, controls_refused;
+	u64 hash_inputs, hash_setup;
+	u8 hash_logged[SO_MAX_PLAYERS];
+	u8 remote_copies[3];	/* the peer's build takes and sends copies of pad packets */
+	MuPadCopies copies[3];
+	int copies_wanted[3];
+	u8 pad_copies, rx_drop_pct;
+	u8 remote_early[3];	/* the peer's build takes Melee Unlocked's early inputs (0xE1) */
+	u32 early_seq[3];	/* order of their early inputs as they came */
+	SoMuChat mu_chat[4];
+	u8 mu_chat_player[4];
+	u32 mu_chat_head, mu_chat_count;
+	u32 mu_chat_window_ms[SO_MAX_PLAYERS];
+	u8 mu_chat_in_window[SO_MAX_PLAYERS];
 
 	SoNpStats stats;
 	u8 packet[16 + SO_LOCAL_PAD_RING * SO_PAD_SIZE];
@@ -206,13 +246,14 @@ static void send_to_peer(ENetPeer *peer, const u8 *data, u32 len, u8 channel, u3
 		enet_packet_destroy(packet);	/* not connected: ENet did not take it */
 }
 
-static void send_ack(ENetPeer *peer, s32 frame)
+static void send_ack(ENetPeer *peer, s32 frame, int copy)
 {
-	u8 ack[6];
+	u8 ack[7];
 	ack[0] = MSG_PAD_ACK;
 	so_put_u32(ack + 1, (u32)frame);
 	ack[5] = np->local_idx;
-	send_to_peer(peer, ack, sizeof(ack), 2, ENET_PACKET_FLAG_UNSEQUENCED);
+	ack[6] = (u8)(MU_PAD_COPY_MARK + copy);	/* only a copy brought it: the packets before were lost */
+	send_to_peer(peer, ack, copy ? 7 : 6, 2, ENET_PACKET_FLAG_UNSEQUENCED);
 	np->stats.acks_sent++;
 }
 
@@ -222,17 +263,17 @@ static void flush(void)
 {
 	if (np->ack_pending) {
 		np->ack_pending = 0;
-		send_ack(np->ack_peer, np->ack_frame);
+		send_ack(np->ack_peer, np->ack_frame, 0);
 	}
 	enet_host_flush(np->host);
 }
 
 /* Acks a pad packet. Acking only the newest frame is enough: the sender
  * keeps its highest acked frame, and its ping timer skips older entries. */
-static void ack_pad(ENetPeer *peer, s32 frame, u64 now_us)
+static void ack_pad(ENetPeer *peer, s32 frame, u64 now_us, int copy)
 {
-	if (!np->ack_delay_us) {
-		send_ack(peer, frame);
+	if (!np->ack_delay_us || copy) {
+		send_ack(peer, frame, copy);
 		flush();
 		return;
 	}
@@ -249,7 +290,7 @@ static void ack_pad(ENetPeer *peer, s32 frame, u64 now_us)
  * and acks go unsequenced on channel 1; everything else reliable on 0. */
 static void send_all(const u8 *data, u32 len)
 {
-	int unreliable = data[0] == MSG_PAD || data[0] == MSG_PAD_ACK, i;
+	int unreliable = data[0] == MSG_PAD || data[0] == MSG_PAD_ACK || data[0] == MSG_PAD_SUGGESTION, i;
 	for (i = 0; i < np->remote_count; i++) {
 		Connection *c;
 		if (!np->server[i])
@@ -308,12 +349,39 @@ static u32 rd_u32(Reader *r)
 
 /* ---- receiving (OnData) -------------------------------------------------- */
 
+/* `frame` came, the newest before it was `before` */
+static void count_arrivals(u8 remote, s32 before, s32 frame, u64 now_us)
+{
+	s32 f;
+	for (f = before + 1 > frame - 60 ? before + 1 : frame - 60; f <= frame; f++) {
+		s32 at = (s32)((u32)now_us - (u32)f * 16683u), more = at - np->arrivals[remote].usual_us;
+		np->arrivals[remote].inputs++;
+		if (f < frame)
+			np->arrivals[remote].lost++;
+		if (!np->arrivals[remote].measured) {
+			np->arrivals[remote].usual_us = at;
+			np->arrivals[remote].measured = f > 60;
+		} else if (more > 10000) {
+			np->arrivals[remote].late++;
+			/* half a second of them is no lag but a new usual time (the opponent held a frame to stay in sync) */
+			if (++np->arrivals[remote].late_run >= 30) {
+				np->arrivals[remote].usual_us = at;
+				np->arrivals[remote].late -= np->arrivals[remote].late_run;
+				np->arrivals[remote].late_run = 0;
+			}
+		} else {
+			np->arrivals[remote].usual_us += more / 16;
+			np->arrivals[remote].late_run = 0;
+		}
+	}
+}
+
 static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 {
 	s32 frame = (s32)rd_u32(r), checksum_frame;
 	u8 player = rd_u8(r), remote;
 	u32 checksum;
-	int i, live = 0, current_live = 0, conn_idx = 0, added;
+	int i, live = 0, current_live = 0, conn_idx = 0, added, copy = 0;
 	s64 offset;
 	checksum_frame = (s32)rd_u32(r);
 	checksum = rd_u32(r);
@@ -325,7 +393,14 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 	/* a player we lost has nothing more to say (3.7.0) */
 	if (!np->player_active[player])
 		return;
+	if (np->rx_drop_pct && so_random() % 100 < np->rx_drop_pct)
+		return;	/* tests: lost on the way */
 	np->stats.pad_packets_received++;
+	if (remote < 3 && np->remote_copies[remote] && r->left > 0)
+		copy = mu_pad_copy_number(r->left % SO_PAD_SIZE, r->p[r->left - 1]);
+	/* a copy from the game before, late: the queue is already cleared for the next one, which starts at frame 1 */
+	if (copy && frame > MU_PAD_COPY_FIRST_FRAMES && np->remote_pads[remote].count == 0)
+		return;
 
 	/* Two connections to the same opponent: the lower player index keeps
 	 * this one and closes the others. */
@@ -360,13 +435,31 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 	/* When their pad left them, compared with when ours for the same frame
 	 * left us. Before our game starts, "now" stands for frame 0. */
 	if (np->game_started)
-		offset = so_time_sync_sample(now_us, np->ping_us[remote], frame, np->last_frame[remote],
+		offset = so_time_sync_sample(now_us - (u64)copy * MU_PAD_COPY_US, np->ping_us[remote], frame, np->last_frame[remote],
 			np->last_frame_us[remote]);
 	else
 		offset = so_time_sync_sample(now_us, np->ping_us[remote], frame, 0, now_us);
-	so_time_sync_add(&np->time_sync[remote], (s32)offset);
 
-	added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
+	{
+		s32 before = np->remote_pads[remote].head_frame;
+		added = so_remote_pads_add(&np->remote_pads[remote], frame, r->p, r->left);
+		/* Resends, stale and rejected pads do not represent a fresh
+		 * send time. Feeding them to sync makes us appear ahead. */
+		if (added > 0) {
+			np->head_us[remote] = (u32)so_time_us();
+			count_arrivals(remote, before, frame, now_us);
+			np->arrivals[remote].saved += copy != 0;
+			so_time_sync_add(&np->time_sync[remote], (s32)offset);
+		}
+		/* each new real input against the mid-frame input that predicted it */
+		if (added > 0 && so_suggest_configured()) {
+			s32 f;
+			u8 pad[16];
+			for (f = before + 1; f <= np->remote_pads[remote].head_frame; f++)
+				if (so_remote_pads_get(&np->remote_pads[remote], f, pad) >= 0)
+					so_suggest_on_input(remote, f, pad);
+		}
+	}
 	if (added < 0) {
 		np->stats.pad_packets_bad++;
 		so_log("np: bad pad packet (frame %d, %u bytes of pads)", (int)frame, (unsigned)r->left);
@@ -380,22 +473,46 @@ static void on_pad(Reader *r, ENetPeer *peer, u64 now_us)
 
 	/* Ack only packets that brought new frames. */
 	if (added > 0)
-		ack_pad(peer, frame, now_us);
+		ack_pad(peer, frame, now_us, copy);
 	else
 		np->stats.pad_packets_stale++;
 }
 
+void so_np_log_arrivals(void)
+{
+	int i;
+	for (i = 0; np && i < np->remote_count; i++)
+		if (np->arrivals[i].inputs > 120)
+			so_log("np: opponent %d's inputs: %u, %u lost on the way (came with a later one), %u saved by a copy, %u more than 10 ms later than usual; %s, %u sent", i + 1,
+				(unsigned)np->arrivals[i].inputs, (unsigned)np->arrivals[i].lost, (unsigned)np->arrivals[i].saved, (unsigned)np->arrivals[i].late,
+				i < 3 && np->remote_copies[i] ? "copies when packets get lost" : "no copies", (unsigned)np->stats.pad_copies_sent);
+}
+
 static void on_ack(Reader *r, u64 now_us)
 {
-	s32 frame = (s32)rd_u32(r);
+	s32 frame = (s32)rd_u32(r), acked;
 	u8 remote = remote_from_player(rd_u8(r));
 	s64 rtt;
 	if (!r->ok || remote >= np->remote_count)
 		return;
+	/* An ACK from the previous game can arrive after a rematch reset.
+	 * Do not discard input history or RTT timers for unsent frames. */
+	if (!np->game_started || frame > np->last_frame[remote])
+		return;
 	np->stats.acks_received++;
+	acked = np->last_acked[remote];
 	if (frame > np->last_acked[remote])
 		np->last_acked[remote] = frame;
-	rtt = so_ack_timers_ack(&np->ack_timers[remote], frame, now_us);
+	{
+		/* a frame nobody acked, or one that only a copy brought: packets get lost on the way (mu_pad_copies.h) */
+		int copies = remote < 3 && np->remote_copies[remote], by_copy = copies ? mu_pad_copy_number(r->left, r->left ? r->p[0] : 0) : 0;
+		s32 oldest = so_ack_timers_oldest(&np->ack_timers[remote]);
+		if (copies && (by_copy || (oldest > acked && oldest < frame)))	/* (one sent again while this side waits was acked) */
+			mu_pad_copies_lost(&np->copies[remote]);
+		rtt = so_ack_timers_ack(&np->ack_timers[remote], frame, now_us);
+		if (rtt >= 0)
+			rtt = rtt > by_copy * MU_PAD_COPY_US ? rtt - by_copy * MU_PAD_COPY_US : 0;
+	}
 	if (rtt >= 0) {
 		np->ping_us[remote] = (u32)rtt;
 		np->ping_sum_us += (u64)rtt;
@@ -579,6 +696,42 @@ static void on_player_drop(Reader *r)
 		so_log("np: player drop packet has too many frames");
 }
 
+/* A Melee Unlocked chat line (0xEC) from an opponent we play: kept for the
+ * screen, at most 4 a sender in 5 s (chat_wire.h RateLimit, the receiver's) */
+static void on_mu_chat(const u8 *data, u32 len, ENetPeer *peer)
+{
+	Connection *c = find_connection(peer);
+	SoMuChat m;
+	u32 now = so_time_ms(), at;
+	if (!np->mu_build || !c || c->player_idx >= SO_MAX_PLAYERS || so_mu_chat_decode(data, len, &m) < 0)
+		return;
+	if (now - np->mu_chat_window_ms[c->player_idx] >= 5000) {
+		np->mu_chat_window_ms[c->player_idx] = now;
+		np->mu_chat_in_window[c->player_idx] = 0;
+	}
+	if (++np->mu_chat_in_window[c->player_idx] > 4)
+		return;
+	at = (np->mu_chat_head + np->mu_chat_count) % 4;
+	if (np->mu_chat_count == 4) {
+		np->mu_chat_head = (np->mu_chat_head + 1) % 4;	/* the oldest goes */
+		np->mu_chat_count--;
+	}
+	np->mu_chat[at] = m;
+	np->mu_chat_player[at] = c->player_idx;
+	np->mu_chat_count++;
+	so_log("np: chat line from player %u (%u characters)", (unsigned)c->player_idx + 1, (unsigned)strlen(m.text));
+}
+
+/* Build capabilities and input hints belong to the connected player.
+ * A payload's port is never sufficient to select a remote queue. */
+static int hint_owner(ENetPeer *peer, u8 port)
+{
+	Connection *c = find_connection(peer);
+	return c && !c->disconnected && port < SO_MAX_PLAYERS &&
+		port != np->local_idx && port == c->player_idx &&
+		remote_from_player(port) < np->remote_count;
+}
+
 static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 {
 	Reader r;
@@ -607,14 +760,114 @@ static void on_data(const u8 *data, u32 len, ENetPeer *peer, u64 now_us)
 	case MSG_SYNCED_STATE:
 		on_synced_state(&r);
 		break;
-	case MSG_PAD_SUGGESTION:
-		/* (hints from a PC's GameCube adapter between frames: only
-		 * predictions, which roll back when wrong; not used here) */
-		np->stats.suggestions_ignored++;
+	case MSG_PAD_SUGGESTION: {
+		/* 3.7.0's mid-frame inputs (Slippi Dolphin and Melee Unlocked send
+		 * them): port, target pad frame, sequence, the 8 pad bytes. They
+		 * only feed predictions (so_suggest.c); used with Early inputs on */
+		u8 port = rd_u8(&r), remote;
+		s32 target = (s32)rd_u32(&r);
+		u32 seq = rd_u32(&r);
+		remote = remote_from_player(port);
+		if (!r.ok || r.left != SO_SUGGEST_PAD || !hint_owner(peer, port)) {
+			np->stats.suggestions_ignored++;
+			break;
+		}
+		if (so_suggest_configured())
+			so_suggest_on_suggestion(remote, target, seq, r.p);
 		break;
+	}
 	case MSG_PLAYER_DROP:
 		on_player_drop(&r);
 		break;
+	case SO_MU_MSG_CHAT:
+		on_mu_chat(data + 1, len - 1, peer);
+		break;
+	case SO_MU_MSG_SETUP_HASH: {
+		/* 'M' 'U' 'H' version 1, port, inputs and setup (u64 big-endian): Melee Unlocked's mu_setup_hash */
+		const u8 *b = data + 1;
+		u64 in = 0, su = 0;
+		int k;
+		if (len - 1 != 21 || b[0] != 'M' || b[1] != 'U' || b[2] != 'H' || b[3] != 1 || b[4] >= SO_MAX_PLAYERS)
+			break;
+		for (k = 0; k < 8; k++) {
+			in = (in << 8) | b[5 + k];
+			su = (su << 8) | b[13 + k];
+		}
+		if (np->hash_logged[b[4]] != 1 + (np->hash_have && in == np->hash_inputs && su == np->hash_setup)) {
+			np->hash_logged[b[4]] = 1 + (np->hash_have && in == np->hash_inputs && su == np->hash_setup);
+			so_log("np: setup hash from player %u: %08x%08x (inputs %08x%08x): %s", (unsigned)b[4], (unsigned)(su >> 32),
+				(unsigned)su, (unsigned)(in >> 32), (unsigned)in,
+				!np->hash_have ? "ours not built yet" : in != np->hash_inputs ? "another match's inputs"
+				: su == np->hash_setup ? "agree" : "MISMATCH");
+		}
+		break;
+	}
+	case 0xEA: {
+		/* controls_wire.h version 3: 'M' 'U' 'C' 3, kind, sender; an offer adds its sequence, bits and movement */
+		const u8 *b = data + 1;
+		if (np->mu_controls != 2 || len - 1 != 9 || b[0] != 'M' || b[1] != 'U' || b[2] != 'C' || b[3] != 3 || b[4] != 0 ||
+		    !hint_owner(peer, b[5]))
+			break;
+		np->controls_refused = (b[7] & 0x0F) || b[8];
+		so_log("np: player %u offers control options %02x, movement %02x%s", (unsigned)b[5] + 1, (unsigned)b[7], (unsigned)b[8],
+			np->controls_refused ? ": this Wii can't play them" : "");
+		if (b[7] & 0x20) {	/* 20XX 1.03: no */
+			u8 no[10] = { 0xEA, 'M', 'U', 'C', 3, 1, 0, 0, 0, 0 };
+			no[6] = np->local_idx;
+			no[7] = b[5];
+			no[8] = b[6];
+			send_all(no, sizeof(no));
+			flush();
+		}
+		break;
+	}
+	case SO_MU_MSG_BUILD: {
+		/* 'M' 'U' 'B' version, port, mod view, fingerprint, name (each a
+		 * length and its bytes), caps: bit 0 "takes early inputs" */
+		const u8 *b = data + 1;
+		u32 left = len - 1, at;
+		u8 remote;
+		if (left < 8 || !hint_owner(peer, b[4]) || b[0] != 'M' || b[1] != 'U' || b[2] != 'B' || b[3] != 1)
+			break;
+		remote = remote_from_player(b[4]);
+		at = 6 + 1 + b[6];	/* past the fingerprint */
+		if (at >= left)
+			break;
+		at += 1 + b[at];	/* past the name */
+		if (at >= left || remote >= np->remote_count || remote >= 3)
+			break;
+		np->remote_early[remote] = (b[at] & SO_MU_CAPS_EARLY) != 0;
+		{
+			/* caps5: past the rules digest (caps bit 3), the shield colour (a length of 0 or 1 and 3 bytes), caps2,
+			 * caps3, two port colours and caps4 */
+			u32 q = at + 1 + ((b[at] & SO_MU_CAPS_RULES_DIGEST) ? 64 : 0);
+			if (q < left)
+				q += 1 + (b[q] ? 3 : 0) + 5;
+			np->remote_copies[remote] = q < left && (b[q] & SO_MU_CAPS5_PAD_COPIES) && np->pad_copies;
+			if (np->remote_copies[remote]) {
+				mu_pad_copies_start(&np->copies[remote]);
+				so_log("np: player %u takes copies of inputs while packets get lost", (unsigned)b[4] + 1);
+			}
+		}
+		if (np->remote_early[remote] && so_suggest_configured())
+			so_log("np: player %u advertised MU early inputs", (unsigned)b[4]);
+		break;
+	}
+	case SO_MU_MSG_EARLY: {
+		/* Melee Unlocked's early inputs: 'M' 'U' 'E' 1, port, target pad
+		 * frame, the 8 pad bytes; into the same predictions as 3.7.0's */
+		const u8 *b = data + 1;
+		u8 remote;
+		if (len != 1 + 9 + SO_SUGGEST_PAD || !hint_owner(peer, b[4]) || b[0] != 'M' || b[1] != 'U' || b[2] != 'E' || b[3] != 1)
+			break;
+		remote = remote_from_player(b[4]);
+		if (!so_suggest_configured() || remote >= np->remote_count || remote >= 3 || !np->remote_early[remote])
+			break;
+		so_suggest_on_suggestion(remote, (s32)so_get_u32(b + 5), ++np->early_seq[remote], b + 9);
+		break;
+	}
+	case SO_MU_MSG_VOICE:
+		break;	/* Melee Unlocked's: nothing the Wii needs from them */
 	default:
 		if (r.ok)
 			so_log("np: unknown message 0x%02x", data[0]);
@@ -777,6 +1030,8 @@ static void on_disconnect(ENetPeer *peer, u32 data)
 		np->disconnect_reason = data;
 	if (is_server && all_for_key && all_disconnected())
 		set_disconnected();
+	if (is_server && all_for_key)
+		so_ygws_ranked_lost();	/* (outside YouGame Ranked: nothing) */
 }
 
 /* ---- API ----------------------------------------------------------------- */
@@ -842,6 +1097,53 @@ int so_np_init(void)
 	return 0;
 }
 
+static u8 s_doubles_next;
+static u8 s_controls_next;	/* 0 not a room, 1 a room, 2 a personal one */
+
+void so_np_controls_next(int on)
+{
+	s_controls_next = (u8)on;
+}
+
+int so_np_controls_refused(void)
+{
+	return np && np->controls_refused;
+}
+
+void so_np_doubles_next(int on)
+{
+	s_doubles_next = on ? 1 : 0;
+}
+
+void so_np_setup_hash(u64 inputs, u64 setup)
+{
+	u8 b[22];
+	int k;
+	if (!np || !np->mu_doubles)
+		return;
+	if (np->hash_have && np->hash_sent && np->hash_inputs == inputs && np->hash_setup == setup)
+		return;
+	np->hash_inputs = inputs;
+	np->hash_setup = setup;
+	np->hash_have = 1;
+	memset(np->hash_logged, 0, sizeof(np->hash_logged));
+	b[0] = SO_MU_MSG_SETUP_HASH;
+	b[1] = 'M';
+	b[2] = 'U';
+	b[3] = 'H';
+	b[4] = 1;
+	b[5] = np->local_idx;
+	for (k = 0; k < 8; k++) {
+		b[6 + k] = (u8)(inputs >> (56 - 8 * k));
+		b[14 + k] = (u8)(setup >> (56 - 8 * k));
+	}
+	send_all(b, sizeof(b));
+	flush();
+	np->hash_sent = 1;
+	so_log("np: setup hash %08x%08x (inputs %08x%08x) sent", (unsigned)(setup >> 32), (unsigned)setup,
+		(unsigned)(inputs >> 32), (unsigned)inputs);
+}
+
 int so_np_start(const SoMatchResult *match, u16 port, const SoConfig *config)
 {
 	ENetAddress bind_address;
@@ -855,11 +1157,19 @@ int so_np_start(const SoMatchResult *match, u16 port, const SoConfig *config)
 	np->decider = match->is_host;
 	np->log_packets = config->log_packets;
 	np->drop_pct = config->test_drop_pct;
+	np->rx_drop_pct = config->test_rx_drop_pct;
+	np->pad_copies = config->pad_copies && !config->wifi;	/* (Wi-Fi: IOS sends about 50 datagrams a second) */
 	so_socket_set_test_rx_delay_us((u32)config->test_rx_delay_ms * 1000);
 	so_socket_set_test_rx_stall_us((u32)config->test_rx_stall_ms * 1000);
 	np->ack_delay_us = config->ack_delay_us;
 	np->pace_acks = config->pad_pacing && config->ack_delay_us;
 	np->local_sel.player_idx = np->local_idx;
+	np->mu_build = config->provider == SO_PROVIDER_YOUGAME;
+	np->mu_ranked = np->mu_build && config->yg_ranked;
+	np->mu_doubles = np->mu_build && s_doubles_next;
+	np->mu_controls = np->mu_doubles ? s_controls_next : 0;
+	np->hash_have = np->hash_sent = 0;
+	memset(np->hash_logged, 0, sizeof(np->hash_logged));
 
 	/* The same port matchmaking used: that is the one the NATs opened. */
 	bind_address.host = ENET_HOST_ANY;
@@ -892,12 +1202,95 @@ int so_np_start(const SoMatchResult *match, u16 port, const SoConfig *config)
 	return 0;
 }
 
+/* Early inputs: this Wii's newest mid-frame change (wii/src/pad.c, read at
+ * the game's controller polls) as 3.7.0's input suggestion: port, the pad
+ * frame it first applies to (the one after the newest sent), its sequence
+ * and the 8 pad bytes. Only predictions for the others: the real input still
+ * decides every frame. */
+static int can_send_pads(void);
+
+/* The newest pad packet once more, to the opponents whose connection loses packets (mu_pad_copies.h) */
+static void send_copy(void)
+{
+	int i, sent = 0, more = 0, number = np->copy_number;
+	if (np->copy_due_us == 0 || so_time_us() < np->copy_due_us)
+		return;
+	if (!can_send_pads() || !np->game_started) {
+		np->copy_due_us = 0;
+		return;
+	}
+	np->copy[np->copy_len - 1] = (u8)(MU_PAD_COPY_MARK + number);
+	for (i = 0; i < np->remote_count && i < 3; i++) {
+		Connection *c;
+		if (!np->server[i] || np->copies_wanted[i] < number)
+			continue;
+		more |= np->copies_wanted[i] > number;
+		c = find_connection(np->server[i]);
+		if (c && c->disconnected)
+			continue;
+		if (np->drop_pct && so_random() % 100 < np->drop_pct) {
+			np->stats.test_dropped++;
+			continue;
+		}
+		send_to_peer(np->server[i], np->copy, np->copy_len, 1, ENET_PACKET_FLAG_UNSEQUENCED);
+		np->stats.pad_copies_sent++;
+		sent = 1;
+	}
+	np->copy_number = number + 1;
+	np->copy_due_us = more ? np->copy_due_us + MU_PAD_COPY_US : 0;
+	if (sent)
+		flush();
+}
+
+static void send_suggestion(void)
+{
+	u8 msg[18], early[18], pad[SO_SUGGEST_PAD];
+	u32 seq;
+	int i;
+	if (!so_suggest_take(pad, &seq) || !can_send_pads() || !np->game_started)
+		return;
+	/* 3.7.0's mid input, for Slippi Dolphin and older builds */
+	msg[0] = MSG_PAD_SUGGESTION;
+	msg[1] = np->local_idx;
+	so_put_u32(msg + 2, (u32)(np->last_pad_frame + 1));
+	so_put_u32(msg + 6, seq);
+	memcpy(msg + 10, pad, SO_SUGGEST_PAD);
+	/* Melee Unlocked's early input, for a build that takes them */
+	early[0] = SO_MU_MSG_EARLY;
+	early[1] = 'M';
+	early[2] = 'U';
+	early[3] = 'E';
+	early[4] = 1;
+	early[5] = np->local_idx;
+	so_put_u32(early + 6, (u32)(np->last_pad_frame + 1));
+	memcpy(early + 10, pad, SO_SUGGEST_PAD);
+	for (i = 0; i < np->remote_count; i++) {
+		Connection *c;
+		if (!np->server[i])
+			continue;
+		c = find_connection(np->server[i]);
+		if (c && c->disconnected)
+			continue;
+		/* MU accepts this extension only from peers that advertised it.
+		 * Slippi searches do not send MU_BUILD. Use 3.7.0 suggestions
+		 * there, even if an MU opponent advertised its own support. */
+		if (np->mu_build_sent && i < 3 && np->remote_early[i]) {
+			send_to_peer(np->server[i], early, sizeof(early), 1, ENET_PACKET_FLAG_UNSEQUENCED);
+			np->stats.early_sent++;
+		} else {
+			send_to_peer(np->server[i], msg, sizeof(msg), 1, ENET_PACKET_FLAG_UNSEQUENCED);
+			np->stats.suggestions_sent++;
+		}
+	}
+}
+
 void so_np_poll(void)
 {
 	ENetEvent event;
 	int i, all;
 	if (!np || !np->host)
 		return;
+	send_suggestion();
 	while (enet_host_service(np->host, &event, 0) > 0) {
 		switch (event.type) {
 		case ENET_EVENT_TYPE_CONNECT:
@@ -914,6 +1307,8 @@ void so_np_poll(void)
 			break;
 		}
 	}
+
+	send_copy();
 
 	if (np->ack_pending && so_time_us() >= np->ack_due_us && (!np->pace_acks || so_socket_send_idle()))
 		flush();
@@ -941,6 +1336,43 @@ void so_np_poll(void)
 				all = 0;
 		if (all) {
 			np->status = SO_NP_CONNECTED;
+			if (np->mu_build && !np->mu_build_sent) {
+				u8 b[128];
+				u32 len = so_mu_build_msg(b, sizeof(b), np->local_idx, np->mu_ranked ? SO_MU_RANKED_DIGEST : NULL,
+					SO_MU_CAPS4_CHAT);
+				/* Early inputs: "takes early inputs" (caps, after the two empty
+				 * strings), so Melee Unlocked sends its own (0xE1) */
+				if (len > 9 && 9u+b[8]<len && so_suggest_configured())
+                    b[9u+b[8]] |= SO_MU_CAPS_EARLY;
+				/* Doubles: the Friends lobby's frozen setup (caps2 0x01) and the setup hash (caps3 0x08: with a
+				 * third byte Melee Unlocked reads its own flags there); no rules digest follows here, so caps2 and
+				 * caps3 are two and three bytes past caps (the shield byte between) */
+				if (np->mu_doubles && !np->mu_ranked && 12u + b[8] < len) {
+					b[11u + b[8]] |= SO_MU_CAPS2_FRIENDS_LOBBY;
+					b[12u + b[8]] |= SO_MU_CAPS3_SETUP_HASH;
+				}
+				if (np->mu_controls && len) {
+					/* a Friends room: the host's item settings; a personal room's control options and rules (caps4, caps5) */
+					b[len - 1] |= 0x80 | (np->mu_controls == 2 ? 0x01 : 0);
+					b[len++] = np->mu_controls == 2 ? 0x10 : 0;
+				} else if (len && np->pad_copies) {
+					b[len++] = 0;	/* caps5 */
+				}
+				if (len && np->pad_copies)
+					b[len - 1] |= SO_MU_CAPS5_PAD_COPIES;
+				if (len) {
+					send_all(b, len);
+					if (np->mu_controls == 2) {
+						u8 o[10] = { 0xEA, 'M', 'U', 'C', 3, 0, 0, 1, 0, 0 };
+						o[6] = np->local_idx;
+						send_all(o, sizeof(o));	/* our offer: none */
+					}
+					flush();
+				}
+				np->mu_build_sent = 1;
+				so_log("np: build message sent (chat%s%s)", np->mu_ranked ? ", ranked rules" : "",
+					np->mu_doubles ? ", setup hash, Friends lobby" : "");
+			}
 			SO_PHASE("np connected");
 			so_log("np: connected to %d opponent%s", np->remote_count, np->remote_count == 1 ? "" : "s");
 		} else if (so_time_ms() - np->started_ms >= CONNECT_TIMEOUT_MS) {
@@ -963,6 +1395,7 @@ void so_np_stop(void)
 	enet_host_destroy(np->host);
 	np->host = NULL;
 	np->ack_pending = 0;
+	np->copy_due_us = 0;
 	if (np->status == SO_NP_CONNECTING || np->status == SO_NP_CONNECTED)
 		np->status = SO_NP_DISCONNECTED;
 }
@@ -987,6 +1420,12 @@ u32 so_np_wait_hint_us(u32 idle_us)
 	u64 now, left;
 	if (np && np->drop_waiting && idle_us > 10000)
 		idle_us = 10000;	/* everyone may be halted: no packets wake us */
+	if (np && np->host && np->copy_due_us) {
+		now = so_time_us();
+		left = np->copy_due_us > now ? np->copy_due_us - now : 0;
+		if (left < idle_us)
+			idle_us = (u32)left;
+	}
 	if (!np || !np->ack_pending)
 		return idle_us;
 	now = so_time_us();
@@ -1013,10 +1452,27 @@ u32 so_np_disconnect_reason(void)
 
 /* ---- game ---------------------------------------------------------------- */
 
+int so_np_opponents_mainline(void)
+{
+	int i, mainline = 0;
+	if (np == NULL || np->mu_build || np->remote_count == 0)
+		return 0;	/* (YouGame's: Melee Unlocked, and Wiis) */
+	for (i = 0; i < np->remote_count; i++) {
+		if (np->server[i] == NULL)
+			return 0;
+		so_log("np: opponent %d's packets: at most %u bytes", i + 1, (unsigned)np->server[i]->mtu);
+		mainline += np->server[i]->mtu == 1392;
+	}
+	return mainline == np->remote_count;
+}
+
 void so_np_start_game(void)
 {
 	u64 now = so_time_us();
 	int i;
+	memset(np->arrivals, 0, sizeof(np->arrivals));
+	np->copy_due_us = 0;
+	np->stats.pad_copies_sent = 0;
 	np->game_started = 0;
 	so_local_pads_reset(&np->local_pads);
 	for (i = 0; i < np->remote_count; i++) {
@@ -1073,6 +1529,7 @@ void so_np_send_pads(void)
 	if (len <= 0)
 		return;
 	frame = so_local_pads_newest(&np->local_pads)->frame;
+	np->last_pad_frame = frame;
 
 	if (np->drop_pct && so_random() % 100 < np->drop_pct)
 		np->stats.test_dropped++;	/* tests: lose this packet on purpose */
@@ -1081,6 +1538,21 @@ void so_np_send_pads(void)
 	np->stats.pad_packets_sent++;
 
 	now = so_time_us();
+	{
+		int copies = 0;
+		for (i = 0; i < 3; i++) {
+			np->copies_wanted[i] = i < np->remote_count && np->remote_copies[i] ? mu_pad_copies_packet(&np->copies[i]) : 0;
+			if (np->copies_wanted[i] > copies)
+				copies = np->copies_wanted[i];
+		}
+		np->copy_due_us = 0;
+		if (copies && (u32)len + 1 <= sizeof(np->copy)) {
+			memcpy(np->copy, np->packet, len);
+			np->copy_len = (u32)len + 1;
+			np->copy_number = 1;
+			np->copy_due_us = now + MU_PAD_COPY_US;
+		}
+	}
 	np->game_started = 1;
 	for (i = 0; i < np->remote_count; i++) {
 		np->last_frame[i] = frame;
@@ -1098,7 +1570,16 @@ int so_np_remote_pad(int remote, s32 frame, u8 *out)
 
 s32 so_np_remote_head_frame(int remote)
 {
-	return remote >= 0 && remote < np->remote_count ? np->remote_pads[remote].head_frame : 0;
+	s32 so_exi_test_head(s32 head) __attribute__((weak));
+	s32 head = remote >= 0 && remote < np->remote_count ? np->remote_pads[remote].head_frame : 0;
+	return so_exi_test_head ? so_exi_test_head(head) : head;
+}
+
+/* The newest input that came and when (any thread, an interrupt) */
+s32 so_np_remote_arrival(int remote, u32 *us)
+{
+	*us = np->head_us[remote];
+	return np->remote_pads[remote].head_frame;
 }
 
 void so_np_remote_checksum(int remote, s32 *frame, u32 *checksum)
@@ -1107,7 +1588,7 @@ void so_np_remote_checksum(int remote, s32 *frame, u32 *checksum)
 	*checksum = np->checksum[remote];
 }
 
-s32 so_np_time_offset_us(void)
+static s32 time_offset_us(int recent)
 {
 	s32 best = 0;
 	int i, have = 0, valid;
@@ -1115,7 +1596,8 @@ s32 so_np_time_offset_us(void)
 		s32 offset;
 		if (!np->player_active[so_np_remote_player_idx(i)])
 			continue;
-		offset = so_time_sync_offset(&np->time_sync[i], &valid);
+		offset = recent ? so_time_sync_recent(&np->time_sync[i], &valid) :
+		                 so_time_sync_offset(&np->time_sync[i], &valid);
 		if (!valid)
 			continue;
 		if (!have || offset < best)
@@ -1123,6 +1605,16 @@ s32 so_np_time_offset_us(void)
 		have = 1;
 	}
 	return best;
+}
+
+s32 so_np_time_offset_us(void)
+{
+	return time_offset_us(0);
+}
+
+s32 so_np_recent_offset_us(void)
+{
+	return time_offset_us(1);
 }
 
 u32 so_np_ping_us(int remote)
@@ -1156,6 +1648,7 @@ void so_np_set_selections(const SoSelections *s)
 	u8 *p = np->packet;
 	merge_selections(l, s);
 	l->player_idx = np->local_idx;
+	np->copy_due_us = 0;	/* the next game's: no copy of the last one's inputs may follow it */
 	p[0] = MSG_SELECTIONS;
 	p[1] = l->character_id;
 	p[2] = l->character_color;
@@ -1188,6 +1681,17 @@ void so_np_send_chat(int message_id)
 	send_all(p, sizeof(p));
 }
 
+int so_np_take_mu_chat(SoMuChat *out, u8 *player_idx)
+{
+	if (!np || !np->mu_chat_count)
+		return 0;
+	*out = np->mu_chat[np->mu_chat_head];
+	*player_idx = np->mu_chat_player[np->mu_chat_head];
+	np->mu_chat_head = (np->mu_chat_head + 1) % 4;
+	np->mu_chat_count--;
+	return 1;
+}
+
 int so_np_take_chat(u8 *player_idx)
 {
 	int id = np->chat_message;
@@ -1212,6 +1716,8 @@ int so_np_connection_selected(void)
 void so_np_send_game_prep_step(const SoGamePrepStep *s)
 {
 	u8 p[6];
+	if (!np || !np->host)
+		return;
 	p[0] = MSG_GAME_PREP_STEP;
 	p[1] = s->step_idx;
 	p[2] = s->char_selection;
@@ -1223,6 +1729,8 @@ void so_np_send_game_prep_step(const SoGamePrepStep *s)
 
 int so_np_game_prep_results(u8 step_idx, SoGamePrepStep *out)
 {
+	if (!np)
+		return -1;
 	/* GetGamePrepResults: discard older steps until the wanted one. */
 	while (np->prep_count > 0) {
 		SoGamePrepStep *s = &np->prep[np->prep_head];

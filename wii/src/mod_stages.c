@@ -6,7 +6,7 @@
  * another look: 20XX's files differ in more than textures (its own default
  * Battlefield has other collision bounds), and online both sides must play
  * the same stage. stage_check.c compares each with the original, once: the
- * verdicts are kept in sd:/apps/melee/20xx-stages.txt, by each file's place
+ * verdicts are kept in sd:/apps/melee-unlocked/20xx-stages.txt, by each file's place
  * and size in the image (delete it to have them made again).
  *
  * 20XX gives some looks their own songs, by numbers the game doesn't have, in
@@ -59,6 +59,7 @@ static const char* verdicts_path(void)
 #define LOOKS 15      /* 0 the game's own, 1 to 14 a file each */
 #define LOOK_RANDOM 15
 #define MAX_PATCHES 2
+#define MAX_COSTUME_FIXES 16
 /* A look's file may be this much bigger than the stage's: the stage's memory
  * is the game's, and has only so much to spare */
 #define MAX_GROWTH (256u * 1024u)
@@ -114,6 +115,8 @@ typedef struct Costume {
     struct {
         u32 offset, size;
         u8 known, ok;
+        u8 fix_count; /* moved joints, given the game's own places as the file is read */
+        CostumeFix* fixes;
     } set[COSTUME_SETS];
     u8 chosen; /* 0 the game's own, 1 or 2 the set */
 } Costume;
@@ -154,6 +157,52 @@ int melee_wii_stages_allowed(u32 stage, u32 look)
 
 static char s_text[24 * 1024];
 
+/* A costume's fixes: kept (n of them, from `from`) */
+static void costume_fixes_keep(u8* count, CostumeFix** fixes, const CostumeFix* from, int n)
+{
+    free(*fixes);
+    *fixes = NULL;
+    *count = 0;
+    if (n > 0 && (*fixes = malloc((u32) n * sizeof(CostumeFix))) != NULL) {
+        memcpy(*fixes, from, (u32) n * sizeof(CostumeFix));
+        *count = (u8) n;
+    }
+}
+
+/* A line past its first n fields */
+static const char* after_fields(const char* p, int n)
+{
+    while (n-- > 0) {
+        p += strspn(p, " 	");
+        p += strcspn(p, " 	");
+    }
+    return p;
+}
+
+/* ... or read from a verdict's line (" offset:bytes" each) */
+static void costume_fixes_read(u8* count, CostumeFix** fixes, const char* p)
+{
+    CostumeFix got[MAX_COSTUME_FIXES];
+    int n = 0;
+    while (n < MAX_COSTUME_FIXES) {
+        unsigned at;
+        int used = 0;
+        if (sscanf(p, " %x:%n", &at, &used) < 1 || used == 0 || strlen(p + used) < COSTUME_FIX_BYTES * 2) {
+            break;
+        }
+        p += used;
+        got[n].offset = at;
+        for (int i = 0; i < COSTUME_FIX_BYTES; i++) {
+            unsigned byte = 0;
+            sscanf(p + i * 2, "%2x", &byte);
+            got[n].bytes[i] = (u8) byte;
+        }
+        p += COSTUME_FIX_BYTES * 2;
+        n++;
+    }
+    costume_fixes_keep(count, fixes, got, n);
+}
+
 static void read_verdicts(void)
 {
     WlPlatformFile* file;
@@ -185,8 +234,11 @@ static void read_verdicts(void)
                         s_costumes[c].set[k].size != 0 && s_costumes[c].set[k].offset == offset &&
                         s_costumes[c].set[k].size == bytes)
                     {
-                        s_costumes[c].set[k].known = 1;
-                        s_costumes[c].set[k].ok = ok == 1;
+                        /* (1: passed the check before meshes were counted: checked again) */
+                        s_costumes[c].set[k].known = ok != 1;
+                        s_costumes[c].set[k].ok = ok == 2;
+                        costume_fixes_read(&s_costumes[c].set[k].fix_count, &s_costumes[c].set[k].fixes,
+                                           ok == 2 ? after_fields(line, 4) : "");
                     }
                 }
             }
@@ -254,8 +306,15 @@ static void write_verdicts(void)
     for (u32 c = 0; c < s_costume_count; c++) {
         for (u32 k = 0; k < COSTUME_SETS; k++) {
             if (s_costumes[c].set[k].size != 0 && s_costumes[c].set[k].known) {
-                PUT("%s%s %x %x %u\n", s_costumes[c].name, SET_EXT[k], (unsigned) s_costumes[c].set[k].offset,
-                    (unsigned) s_costumes[c].set[k].size, s_costumes[c].set[k].ok);
+                PUT("%s%s %x %x %u", s_costumes[c].name, SET_EXT[k], (unsigned) s_costumes[c].set[k].offset,
+                    (unsigned) s_costumes[c].set[k].size, s_costumes[c].set[k].ok ? 2u : 0u);
+                for (u32 f = 0; s_costumes[c].set[k].ok && f < s_costumes[c].set[k].fix_count; f++) {
+                    PUT(" %x:", s_costumes[c].set[k].fixes[f].offset);
+                    for (int i = 0; i < COSTUME_FIX_BYTES; i++) {
+                        PUT("%02x", s_costumes[c].set[k].fixes[f].bytes[i]);
+                    }
+                }
+                PUT("\n");
             }
         }
     }
@@ -341,7 +400,7 @@ static void check_costume(Costume* costume, int* done, int total)
     }
     for (u32 k = 0; k < COSTUME_SETS; k++) {
         const char* why = "the game has no such costume";
-        StagePatch none[1];
+        CostumeFix fixes[MAX_COSTUME_FIXES];
         int count = 0;
         u8* modded;
         if (costume->set[k].size == 0 || costume->set[k].known) {
@@ -365,8 +424,13 @@ static void check_costume(Costume* costume, int* done, int total)
             if (melee_wii_disc2_read(costume->set[k].offset, modded, costume->set[k].size) < 0) {
                 why = "it could not be read";
                 costume->set[k].known = 0;
-            } else if (stage_check(original, size, modded, costume->set[k].size, none, 0, &count, &why) == 0) {
+            } else if (costume_check(original, size, modded, costume->set[k].size, fixes, MAX_COSTUME_FIXES, &count,
+                                     &why) == 0) {
                 costume->set[k].ok = 1;
+                costume_fixes_keep(&costume->set[k].fix_count, &costume->set[k].fixes, fixes, count);
+                if (count != 0) {
+                    OSReport("20XX costumes: %s has %d joints moved: given the game's own places\n", name, count);
+                }
             }
             free(modded);
         }
@@ -511,7 +575,36 @@ void melee_wii_costumes_mine(BOOL match, const char* file, const char* second)
     memcpy(s_mine, mine, sizeof(mine));
     if (match) {
         OSReport("20XX costumes: an online match: 20XX's for this console's player's only (%s %s)\n", mine[0], mine[1]);
+        /* (1.2.57) what this console's player is drawn in, and the sizes */
+        for (int m = 0; m < 2; m++) {
+            if (mine[m][0] == '\0') {
+                continue;
+            }
+            for (u32 c = 0; c < s_costume_count; c++) {
+                if (strncmp(s_costumes[c].name, mine[m], 6) != 0) {
+                    continue;
+                }
+                u32 set = shown(&s_costumes[c]);
+                if (set == 0) {
+                    OSReport("20XX costumes: %s online: the game's own\n", mine[m]);
+                } else {
+                    char name[16];
+                    u32 offset = 0, size = 0;
+                    snprintf(name, sizeof(name), "%.6s.dat", mine[m]);
+                    melee_wii_disc_file(name, &offset, &size);
+                    OSReport("20XX costumes: %s online: 20XX's %s, %u bytes (the game's own %u)\n", mine[m],
+                             SET_EXT[set - 1], (unsigned) s_costumes[c].set[set - 1].size, (unsigned) size);
+                }
+                break;
+            }
+        }
     }
+}
+
+/* mod_songs.c: an online match is on (its music is the game's own too) */
+int melee_wii_20xx_online(void)
+{
+    return s_match;
 }
 
 /* mod_fighters.c: L or R on a costume. The costume of this file ("PlFxNr.dat")
@@ -674,6 +767,25 @@ static void after_read(int second, u32 offset, void* buf, u32 len)
             }
         }
     }
+    /* a costume's moved joints: the game's own places */
+    for (u32 c = 0; c < s_costume_count; c++) {
+        for (u32 k = 0; k < COSTUME_SETS; k++) {
+            u32 from = s_costumes[c].set[k].offset;
+            if (!s_costumes[c].set[k].ok || s_costumes[c].set[k].fix_count == 0 ||
+                offset >= from + s_costumes[c].set[k].size || offset + len <= from)
+            {
+                continue;
+            }
+            for (u32 f = 0; f < s_costumes[c].set[k].fix_count; f++) {
+                u32 at = from + s_costumes[c].set[k].fixes[f].offset;
+                for (u32 i = 0; i < COSTUME_FIX_BYTES; i++) {
+                    if (at + i >= offset && at + i < offset + len) {
+                        ((u8*) buf)[at + i - offset] = s_costumes[c].set[k].fixes[f].bytes[i];
+                    }
+                }
+            }
+        }
+    }
 }
 
 /* mod_values.c, once the image is open: which looks there are, and their
@@ -691,6 +803,11 @@ void melee_wii_stages_start(void)
                 s_looks[s][k].size = 0;
             }
             files += s_looks[s][k].size != 0;
+        }
+    }
+    for (u32 c = 0; c < s_costume_count; c++) {
+        for (u32 k = 0; k < COSTUME_SETS; k++) {
+            free(s_costumes[c].set[k].fixes);
         }
     }
     s_costume_count = 0;

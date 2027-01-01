@@ -78,6 +78,35 @@ static u32 s_ahead_save = 128, s_ahead_load = 128;
 
 static void cpu_copy_ahead(u8* dst, const u8* src, u32 len, u32 ahead);
 
+/* (1.2.80) A whole 512-byte piece out of MEM2 (both 32-byte aligned), `next` the piece copied after it (NULL: none). The
+ * copies are scattered, so the lines asked for past this piece's end were never used, and the next piece's first ones
+ * were each waited for: here they are the next piece's. By the CPU only (so_rollback.c asks melee_wii_copy_by_dma). */
+void melee_wii_copy_chained(void* dst, const void* src, const void* next)
+{
+    const u8* s8 = src;
+    u8* d8 = dst;
+    const u8* ask = s8 + s_ahead_load;
+    for (u32 off = 0; off < 512; off += 32) {
+        const double* s = (const double*) (s8 + off);
+        double* d = (double*) (d8 + off);
+        double a, b, c, e;
+        if (off == 512 - s_ahead_load) {
+            ask = next != NULL ? next : s8; /* (s8: there already) */
+        }
+        __asm__ volatile("dcbt 0, %0" ::"r"(ask));
+        ask += 32;
+        a = s[0];
+        b = s[1];
+        c = s[2];
+        e = s[3];
+        __asm__ volatile("dcbz 0, %0" ::"r"(d) : "memory");
+        d[0] = a;
+        d[1] = b;
+        d[2] = c;
+        d[3] = e;
+    }
+}
+
 static void cpu_copy(u8* dst, const u8* src, u32 len)
 {
     cpu_copy_ahead(dst, src, len, (u32) dst >= 0x90000000u ? s_ahead_save : s_ahead_load);
@@ -94,6 +123,25 @@ static void cpu_copy_ahead(u8* dst, const u8* src, u32 len, u32 ahead)
     src += head;
     len -= head;
     if (((u32) src & 7) == 0) {
+        /* A full piece is sixteen aligned cache lines. Keep the
+         * smaller edge copies on the general path. */
+        if (len == 512) {
+            for (u32 off = 0; off < 512; off += 128) {
+                #pragma GCC unroll 4
+                for (u32 j = 0; j < 128; j += 32) {
+                    const double* s = (const double*)(src + off + j);
+                    double* d = (double*)(dst + off + j);
+                    __asm__ volatile("dcbt 0, %0" :: "r"(src + off + j + ahead));
+                    double a = s[0], b = s[1], c = s[2], e = s[3];
+                    __asm__ volatile("dcbz 0, %0" :: "r"(d) : "memory");
+                    d[0] = a;
+                    d[1] = b;
+                    d[2] = c;
+                    d[3] = e;
+                }
+            }
+            return;
+        }
         while (len >= 32) {
             const double* s = (const double*) src;
             double* d = (double*) dst;
@@ -275,13 +323,13 @@ static u32 dma_time(u8* to, const u8* from, u32 len)
 
 void melee_wii_copy_check(void* dst, const void* src, u32 len)
 {
-    static const u32 aheads[] = { 128, 256 };
-    u32 save_us[2], load_us[2], save_dma_us, load_dma_us, level, best_save = 0, best_load = 0;
+    static const u32 aheads[] = { 128, 256, 64, 192 };
+    u32 save_us[4], load_us[4], save_dma_us, load_dma_us, level, best_save = 0, best_load = 0;
     int save_ok, load_ok;
     s_dma_save = s_dma_load = 0;
     len &= ~31u;
     level = IRQ_Disable();
-    for (u32 i = 0; i < 2; i++) {
+    for (u32 i = 0; i < 4; i++) {
         u64 t = gettime();
         cpu_copy_ahead(dst, src, len, aheads[i]);
         save_us[i] = (u32) ticks_to_microsecs(gettime() - t);
@@ -293,6 +341,14 @@ void melee_wii_copy_check(void* dst, const void* src, u32 len)
     }
     s_ahead_save = aheads[best_save];
     s_ahead_load = aheads[best_load];
+    /* (MtnDewBatman 12-11: a Wii that locked up at every match's start, where this drives the locked
+     * cache's DMA with interrupts off): the CPU's copies only, the DMA never tried */
+    IRQ_Restore(level);
+    WL_LOG_I("copy", "%u KB into MEM2: CPU %u us (lines asked for %u ahead); out of MEM2: CPU %u us (%u ahead); "
+             "savestates and loads by the CPU (the DMA is not used)",
+             (unsigned) (len / 1024), (unsigned) save_us[best_save], (unsigned) s_ahead_save,
+             (unsigned) load_us[best_load], (unsigned) s_ahead_load);
+    return;
     /* the DMA: into the scratch (cleared first, to see it arrive), then back */
     memset(dst, 0x5A, len);
     DCFlushRange(dst, len);

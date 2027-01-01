@@ -101,6 +101,46 @@
   turned into stick directions by the port; to check on a real Wii (else: d-pad and L/R only). Both was not searched
   (it would send the Dolphin test account to Slippi).
 
+## Round 10 (branch menu-pages-wip: Online Play exactly as Melee Unlocked's) — not verified yet
+- Labels "Unranked" / "Both Unranked" / "Slippi Unranked" (MU's 192-texel art fitted to the 176 row); YouGame page
+  Ranked, Unranked, Doubles, Friends, Squad Strike; Slippi page 4 rows (Slippi Direct, Slippi Unranked, Slippi Teams,
+  Slippi Party); "Z: Slippi" / "Z: YouGame" and notices in the description box (redirect fn_8022AFEC:mn_80229A7C;
+  MainMenuData from mn_8022B3A0's GObj_InitUserData, whose own description is inline); the extra line removed.
+- Z rebuilds the screen: mn_80229894 called with the screen's think gobj made HSD_GObj_CurrentInvokedProcGObj.
+- Seen in Dolphin (user's screenshots, 2026-12-09): after Z the old panel stayed under the new one (both drawn).
+  Cause: fn_8022AFEC slides a panel out only when its menu_kind differs from mn_804A04F0.cur_menu, and a page turn
+  keeps kind 8. Fix: the old panel's MainMenuData.menu_kind set to 0 before the rebuild. To check in Dolphin.
+- Input: the Online Play screen did not refresh gm_1A36.c's slot 4 (all pads), so an old press (Z, left/right) was
+  read again and again; now HSD_PadCopyStatus' trigger of connected pads (err 0). Inputs nobody pressed were also
+  seen while the PC was in use: to re-test with the PC idle. Once the screen went into character select after Z.
+- On YouGame's page "Slippi Unranked" is right after a left press (the slider is round, YouGame | Both | Slippi).
+
+## Round 11 (menu-pages-wip, from Melee Unlocked's source: sourceport/game/shim/mu_online_pages.inc) — not verified yet
+- Z's cursor pairs now MU's pages_partner: Unranked <-> Unranked, YouGame Ranked <-> Slippi Direct,
+  Friends and Doubles -> Slippi Teams (Teams -> Doubles), Squad Strike <-> Slippi Party (round 10 had Friends <->
+  Slippi Direct).
+- Description box as MU's pages_describe (release build: no UI previews): Friends "Play a friend by code.",
+  Doubles "Play 2v2, alone or with a friend.", Squad Strike "Play with 4 fighters each.", each + "  Z: Slippi";
+  the other rows keep the game's words + the Z; Both Unranked shows "Searching YouGame and Slippi." without the Z;
+  a notice stays until the cursor moves (was 2.5 s). The slider re-describes at once.
+- Unranked's arrows: MU's pages_arrows_* ported: the Rules menu's value arrows (MenMainCursorRl_Top, parts 15 and
+  14, part 13 animated 0-199) parented to the hovered Unranked row's plate group (sixth child), MU's positions
+  (x 7.6384 / 7.8151, scale 0.6). Hidden on other rows, while the panel leaves, and on the old panel at a page turn
+  or a change of screen.
+- Owner 12-09: no differences from MU's PC version. So also, from mu_menu_label.c (pages_label_swap,
+  row_geo_apply) and MU's release flags (MELEE_DOUBLES on, UI previews off):
+  - Unranked's labels at MU's own 192 texels (ART_UN192_*, no longer narrowed to 176) on a label quad widened to
+    match (the row's plate/label/glow position array copied, the label's vertices scaled, frac lowered if needed);
+    the 176 fitted art stays in the archive only for the frame before.
+  - Squad Strike's label quad 192 wide and raised 2.5 texels; every row's ring at x 5.95, particle at 7.1.
+  - YouGame Ranked's slider Ranked | Ranked Doubles (either way flips; each game starts on Ranked): its 192-texel
+    label, "Ranked 2v2, alone or with a friend.  Z: Slippi", the arrows; A says it is not on the Wii yet.
+  - Slider keys as MU: d-pad or stick left / right, repeating when held (HSD_PadCopyStatus .repeat), and L / R;
+    none on a frame with A / Start / B or a move up or down. (Round 9's phantom stick steps: to watch.)
+- Checked: ppc syntax (-Wall -Wextra) and a ppc -O2 object (its undefined game symbols are all global in
+  symbols.txt; HSD struct offsets taken from the decomp headers by the compiler). Not built on the PC, not seen in
+  Dolphin.
+
 ## Blockers / not done
 - No devkitPPC + no user main.dol here → melee.dol not linked; no hardware run (FPS, rollback, desync, ping/jitter/loss).
 - yougame.co unreachable here → no real matchmaking. Real site must list the Wii boot.dol SHA-256 as a build

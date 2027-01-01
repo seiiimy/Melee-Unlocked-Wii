@@ -111,7 +111,8 @@ int so_yg_ticket_path(const char *ticket, char *room, int room_size)
 }
 
 int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, const char *player_id,
-	const char *name, const char *version, const char *compat, const char *room, const char *direct)
+	const char *name, const char *version, const char *compat, const char *room, const char *direct, int ranked,
+	int stand_in, int guest)
 {
 	SoJsonWriter w;
 	so_jw_init(&w, out, size);
@@ -126,9 +127,20 @@ int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, 
 	so_jw_key(&w, "name");
 	so_jw_string(&w, name && name[0] ? name : "Player");
 	so_jw_key(&w, "anonymous");
-	so_jw_bool(&w, 0);
+	so_jw_bool(&w, guest);
 	so_jw_key(&w, "queue");
-	so_jw_string(&w, room && room[0] ? "private" : "casual");
+	so_jw_string(&w, ranked ? "ranked" : room && room[0] ? "private" : "casual");
+	if (ranked) {
+		/* ranked::set_contract: one best-of-3 set per room */
+		so_jw_key(&w, "ranked");
+		so_jw_bool(&w, 1);
+		so_jw_key(&w, "bestOf");
+		so_jw_long(&w, 3);
+		so_jw_key(&w, "winsRequired");
+		so_jw_long(&w, 2);
+		so_jw_key(&w, "rulesVersion");
+		so_jw_string(&w, "mu-ranked-1");
+	}
 	/* this copy has no YouGame links: the match plays over own UDP */
 	so_jw_key(&w, "links_flag");
 	so_jw_long(&w, 1);
@@ -155,7 +167,7 @@ int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, 
 		so_jw_key(&w, "room");
 		so_jw_string(&w, room);
 	}
-	if (!(room && room[0]) && !(direct && direct[0])) {
+	if (!ranked && !(room && room[0]) && !(direct && direct[0])) {
 		/* Unranked keeps its two players together, as Melee Unlocked asks
 		 * (afterMatch "stay", host.cpp's after_match) */
 		so_jw_key(&w, "after_match");
@@ -165,8 +177,20 @@ int so_yg_ticket_body(char *out, int size, const char *slug, const char *build, 
 		so_jw_key(&w, "copy_version");
 		so_jw_string(&w, version);
 	}
+	if (stand_in) {
+		so_jw_key(&w, "copy_by");
+		so_jw_string(&w, "listing");
+	}
 	so_jw_object_end(&w);
 	return so_jw_finish(&w);
+}
+
+int so_yg_ticket_contract_ok(const SoJson *answer)
+{
+	char rules[24];
+	so_json_get_string(answer, "rulesVersion", rules, sizeof(rules), "");
+	return so_json_get_long(answer, "bestOf", 0) == 3 && so_json_get_long(answer, "winsRequired", 0) == 2 &&
+		strcmp(rules, "mu-ranked-1") == 0;
 }
 
 int so_yg_cand_msg(char *out, int size, const char *to, const char *compat, const char *code, const char *match,
@@ -305,6 +329,7 @@ int so_yg_device_code_parse(const char *text, u32 len, SoYgDeviceCode *out)
 	so_json_get_string(&doc, "device_code", out->device, sizeof(out->device), "");
 	so_json_get_string(&doc, "user_code", out->user, sizeof(out->user), "");
 	so_json_get_string(&doc, "verification_uri", out->verify, sizeof(out->verify), "");
+	so_json_get_string(&doc, "verification_uri_complete", out->verify_complete, sizeof(out->verify_complete), "");
 	out->expires_s = (u32)so_json_get_long(&doc, "expires_in", 600);
 	out->interval_s = (u32)so_json_get_long(&doc, "interval", 5);
 	if (out->expires_s < 30 || out->expires_s > 3600)

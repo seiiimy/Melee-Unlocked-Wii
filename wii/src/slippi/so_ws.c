@@ -71,7 +71,13 @@ static const char *header(const char *head, const char *name, char *out, int siz
 int so_ws_open(SoWs *ws, SoTls *tls, const char *host, const char *path, u32 timeout_ms)
 {
 	u8 key_raw[16], digest[20];
-	char key[25], expect[29], got[64], request[384];
+	char key[25], expect[29], got[64];
+	/* the request is made in this socket's receive buffer, unused until the
+	 * answer comes: the path carries the site's ticket, URL-encoded, well over
+	 * 1 KB from the real site (Slippi's and YouGame's sockets open on two
+	 * threads at once in Both Unranked: nothing shared) */
+	char *request = (char *)ws->rx;
+	const u32 request_size = sizeof(ws->rx);
 	char *head = (char *)ws->rx;
 	u32 deadline = so_time_ms() + timeout_ms;
 	int len;
@@ -82,13 +88,20 @@ int so_ws_open(SoWs *ws, SoTls *tls, const char *host, const char *path, u32 tim
 	ws->msg_len = 0;
 	ws->msg_open = 0;
 	ws->closed = 0;
+	ws->close_code = 0;
+	ws->pongs = 0;
+	ws->refused[0] = '\0';
 	so_entropy_bytes(key_raw, sizeof(key_raw));
 	so_base64(key_raw, sizeof(key_raw), key);
-	len = so_snprintf(request, sizeof(request),
+	len = so_snprintf(request, (int)request_size,
 		"GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
 		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n\r\n",
 		path, host, key);
-	if (len >= (int)sizeof(request) - 1 || so_tls_write(tls, request, (u32)len) < 0)
+	if (len >= (int)request_size - 1) {
+		so_log("ws: the request does not fit (%d bytes)", len);
+		return -1;
+	}
+	if (so_tls_write(tls, request, (u32)len) < 0)
 		return -1;
 
 	/* the answer's head, up to the empty line */
@@ -107,7 +120,23 @@ int so_ws_open(SoWs *ws, SoTls *tls, const char *host, const char *path, u32 tim
 		if (end != NULL) {
 			u32 used = (u32)(end + 4 - head);
 			if (strncmp(head, "HTTP/1.1 101", 12) != 0) {
-				so_log("ws: no upgrade: %.40s", head);
+				/* YouGame says why in the body: {"error":...,"code":"locked"} */
+				const char *why = strstr(end, "\"code\":");
+				if (!why && ws->rx_len < sizeof(ws->rx) - 1 &&
+				    (n = so_tls_read(tls, ws->rx + ws->rx_len, sizeof(ws->rx) - 1 - ws->rx_len, 1500)) > 0) {
+					ws->rx_len += (u32)n;
+					ws->rx[ws->rx_len] = '\0';
+					why = strstr(end, "\"code\":");
+				}
+				if (why) {
+					int k = 0;
+					for (why += 7; *why == ' ' || *why == '"'; why++)
+						;
+					while (*why && *why != '"' && k < (int)sizeof(ws->refused) - 1)
+						ws->refused[k++] = *why++;
+					ws->refused[k] = '\0';
+				}
+				so_log("ws: no upgrade: %.30s %s", head, ws->refused);
 				return -4;
 			}
 			br_sha1_init(&sha);
@@ -182,6 +211,11 @@ int so_ws_send_text(SoWs *ws, const char *text, u32 len)
 	return send_frame(ws, OP_TEXT, text, len);
 }
 
+void so_ws_send_ping(SoWs *ws)
+{
+	send_frame(ws, OP_PING, NULL, 0);
+}
+
 void so_ws_send_close(SoWs *ws)
 {
 	static const u8 normal[2] = { 0x03, 0xE8 };	/* 1000 */
@@ -254,7 +288,12 @@ static int take_frame(SoWs *ws)
 	case OP_PING:
 		send_frame(ws, OP_PONG, b + hlen, plen);
 		break;
+	case OP_PONG:
+		ws->pongs++;
+		break;
 	case OP_CLOSE:
+		if (plen >= 2)
+			ws->close_code = ((u32)b[hlen] << 8) | b[hlen + 1];
 		if (!ws->closed)
 			so_ws_send_close(ws);
 		result = SO_WS_CLOSED;
@@ -292,4 +331,72 @@ int so_ws_poll(SoWs *ws, u32 timeout_ms)
 			return SO_WS_NOTHING;
 		ws->rx_len += (u32)n;
 	}
+}
+
+int so_ws_stream(SoWs *ws, const char *mark, void (*fn)(void *ctx, const char *data, u32 n), void *ctx, int (*stop)(void *), void *stop_ctx,
+	u32 timeout_ms)
+{
+	u32 deadline = so_time_ms() + timeout_ms, left = 0;
+	int text = 0, fin = 0, wanted = 0, in = 0;
+	while ((s32)(deadline - so_time_ms()) > 0 && !(stop && stop(stop_ctx))) {
+		u8 *b = ws->rx;
+		u32 use = 0;
+		int n;
+		if (in) {
+			use = ws->rx_len < left ? ws->rx_len : left;
+			if (use && text) {
+				/* the mark is looked for in the message's first piece */
+				if (!wanted) {
+					u8 keep = b[use];
+					b[use] = '\0';
+					wanted = strstr((char *)b, mark) != NULL ? 1 : -1;
+					b[use] = keep;
+				}
+				if (wanted > 0)
+					fn(ctx, (const char *)b, use);
+			}
+			left -= use;
+			if (!left) {
+				in = 0;
+				if (text && fin) {
+					if (wanted > 0)
+						return 1;
+					text = wanted = 0;
+				}
+			}
+		} else if (ws->rx_len >= 2) {
+			u32 hlen = 2, plen = b[1] & 0x7F;
+			int op = b[0] & 0x0F;
+			if (plen >= 126)
+				hlen = plen == 126 ? 4 : 10;
+			if (ws->rx_len >= hlen) {
+				if (hlen == 4)
+					plen = ((u32)b[2] << 8) | b[3];
+				else if (hlen == 10)
+					plen = ((u32)b[6] << 24) | ((u32)b[7] << 16) | ((u32)b[8] << 8) | b[9];
+				if (op == OP_CLOSE || (b[1] & 0x80))
+					return 0;
+				fin = (b[0] & 0x80) != 0;
+				if (op == OP_TEXT) {
+					text = 1;
+					wanted = 0;
+				} else if (op != OP_CONT) {
+					text = 0;
+				}
+				left = plen;
+				in = plen > 0;
+				use = hlen;
+			}
+		}
+		if (use) {
+			memmove(b, b + use, ws->rx_len - use);
+			ws->rx_len -= use;
+			continue;
+		}
+		n = so_tls_read(ws->tls, ws->rx + ws->rx_len, sizeof(ws->rx) - 1 - ws->rx_len, 200);
+		if (n < 0)
+			return 0;
+		ws->rx_len += (u32)n;
+	}
+	return 0;
 }

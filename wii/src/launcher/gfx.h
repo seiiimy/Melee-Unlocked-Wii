@@ -7,12 +7,15 @@
 
 void gfx_init(void);
 void gfx_shutdown(void);
+void gfx_starting(void);     /* before the drives are opened: says that it is starting */
+void gfx_starting_end(void); /* black, when that picture is still up */
 int gfx_width(void);
 int gfx_height(void);
 
 void gfx_clear(unsigned int rgb);
 void gfx_rect(int x, int y, int w, int h, unsigned int rgb, int alpha);
 void gfx_round_rect(int x, int y, int w, int h, int r, unsigned int rgb, int alpha);
+void gfx_image(const unsigned int* argb, int sw, int sh, int x, int y, int scale);
 void gfx_gradient_v(int x, int y, int w, int h, unsigned int top, unsigned int bottom);
 
 /* y is the top of the line; returns the width drawn */
